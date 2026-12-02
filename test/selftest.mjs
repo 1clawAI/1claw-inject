@@ -8,12 +8,13 @@
  * the signed-in check). It cannot prove the real API or the real site agree
  * with the stand-ins.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ROOT } from "../src/lib.mjs";
 
 const HUMAN_KEY = "1ck_selftest";
@@ -195,6 +196,20 @@ try {
   check("MCP: password in no tool result", !mcpOut.includes(SITE_PW));
 } catch (err) {
   check(`MCP server runs (${err.message})`, false);
+}
+
+// ---- with nothing overridden, setup and added profiles come from the user's own folder ----
+{
+  const home = mkdtempSync(join(tmpdir(), "bridge-selftest-home-"));
+  mkdirSync(join(home, "sites"));
+  writeFileSync(join(home, "sites", "mine.json"), "{}");
+  const probe = spawnSync(process.execPath, ["--input-type=module", "-e",
+    `import { ENV_FILE, SITES_DIR, listSites } from ${JSON.stringify(pathToFileURL(join(ROOT, "src/lib.mjs")).href)}; console.log(JSON.stringify({ ENV_FILE, SITES_DIR, sites: listSites() }));`],
+    { env: { PATH: process.env.PATH, INJECT_HOME: home, DEMO_ENV_FILE: "\${user_config.setup_file}" }, encoding: "utf8" });
+  let seen = {};
+  try { seen = JSON.parse(probe.stdout); } catch { /* reported below */ }
+  check("defaults: setup file is in the user's folder", seen.ENV_FILE === join(home, "setup.env"));
+  check("defaults: added and built-in profiles are both listed", seen.sites?.includes("mine") && seen.sites?.includes("exalumnos"));
 }
 
 if (checks.includes(false)) console.log(mcpOut), console.log(`\n--- add-site ---\n${add.out}\n--- bootstrap ---\n${boot.out}\n--- demo ---\n${demo.out}\n--- show ---\n${show.out}`);

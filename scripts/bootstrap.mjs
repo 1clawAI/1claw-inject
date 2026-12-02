@@ -38,13 +38,21 @@
  */
 import { randomBytes } from "node:crypto";
 import { AppleEventsOff, SIGN_FN, closePasskeyWindow, closeYourChromeTab, signInChrome, signInYourChrome } from "../src/passkey.mjs";
-import { ApiError, BRIDGE_VERSION, ENV_FILE, ask, loadSite, need, oneclaw, readEnvFile, siteKey, siteNameFrom, siteValue, writeEnvFile } from "../src/lib.mjs";
+import { existsSync } from "node:fs";
+import { ApiError, BRIDGE_VERSION, ENV_FILE, PROJECT_ENV, ask, loadSite, need, oneclaw, readEnvFile, readProjectEnv, siteKey, siteNameFrom, siteValue, writeEnvFile } from "../src/lib.mjs";
 
 const useTotp = process.argv.includes("--totp");
 const manualPasskey = process.argv.includes("--passkey-manual");
 const passkeyWindow = process.argv.includes("--passkey-window");
 const forcePassword = process.argv.includes("--password");
-const state = readEnvFile();
+// Setup used to live in the project's .env. If that is all there is, carry it
+// over to the setup file, leaving behind the secrets a person may have typed
+// into .env as inputs.
+const projectEnv = readProjectEnv();
+const migrating = !existsSync(ENV_FILE) && Object.keys(projectEnv).some((k) => /^(SITE_|ONECLAW_(VAULT|AGENT|DEVICE)_)/.test(k));
+const state = migrating
+  ? Object.fromEntries(Object.entries(projectEnv).filter(([k]) => k !== "ONECLAW_API_KEY" && !/_(PASSWORD|EMAIL)$/.test(k)))
+  : readEnvFile();
 let site;
 try { site = loadSite(siteNameFrom(process.argv, { ...state, ...process.env })); } catch (err) { console.error(err.message); process.exit(2); }
 // Where this site's own setup values live in .env, e.g. SITE_EXALUMNOS_BINDING_ID.
@@ -52,8 +60,9 @@ const K = (field) => siteKey(site.name, field);
 const PREFIX = site.name.toUpperCase().replaceAll("-", "_");
 const apiUrl = process.env.ONECLAW_API_URL ?? state.ONECLAW_API_URL ?? "https://api.1claw.co";
 const api = oneclaw(apiUrl);
-const inputs = { ...state, ...process.env };
+const inputs = { ...projectEnv, ...state, ...process.env };
 const save = () => writeEnvFile(state);
+if (migrating) { save(); console.log(`Moved the setup from ${PROJECT_ENV} to ${ENV_FILE}`); }
 const step = (n, msg) => console.log(`  ${n}. ${msg}`);
 
 /** Ask 1Claw for a passkey challenge. Null when the account has no passkey. */

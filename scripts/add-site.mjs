@@ -6,7 +6,8 @@
  *
  * Opens the login page (no account needed, nothing is typed or submitted),
  * finds the password field, the username field before it and the submit
- * button, and writes sites/<name>.json. The page is loaded twice: an id or
+ * button, and writes <name>.json to your site profiles folder
+ * (~/.config/1claw-inject/sites). The page is loaded twice: an id or
  * name that changes between loads is randomised by the site and is not used.
  *
  * Review the file afterwards. A guess is a guess, and two optional fields make

@@ -78,6 +78,11 @@ Secrets are prompted for with hidden input. You can instead put them in `.env`
 (see `.env.example`) or the environment. They are never accepted as
 command-line arguments, which would expose them in `ps` and shell history.
 
+What bootstrap creates is written to `~/.config/1claw-inject/setup.env`,
+readable only by you. It is kept outside the project so that the Claude Desktop
+extension finds it too. If you set up with an earlier version, which wrote to
+the project's `.env`, run `npm run bootstrap` once more to move it.
+
 It then:
 
 1. finds or creates a vault called `browser-use-demo`
@@ -178,8 +183,10 @@ or build it yourself:
 npm run pack          # builds 1claw-inject.mcpb
 ```
 
-Open `1claw-inject.mcpb` with Claude Desktop. It asks for your Human API key
-(kept in the system keychain) and the path to this project's `.env`.
+Open `1claw-inject.mcpb` with Claude Desktop. It asks for one thing, your Human
+API key, which is kept in the system keychain. It finds the setup file and any
+site profiles you added by itself, and uses the first Chromium-family browser
+installed.
 
 **By hand.** Add this to Claude Desktop's `claude_desktop_config.json` (Settings
 > Developer > Edit Config), with your own path:
@@ -205,9 +212,10 @@ Server settings, all optional environment variables:
 | Variable | Meaning |
 | --- | --- |
 | `ONECLAW_API_KEY` | Human API key, if not in the setup file |
-| `DEMO_ENV_FILE` | path to the setup file, if not the project's `.env` |
-| `DEMO_SITES_DIR` | folder of site profiles, if not the project's `sites/` |
-| `DEMO_BROWSER` | browser name, as in `--browser` |
+| `DEMO_ENV_FILE` | path to the setup file, if not `~/.config/1claw-inject/setup.env` |
+| `DEMO_SITES_DIR` | the only folder of site profiles to use, instead of the built-in ones plus `~/.config/1claw-inject/sites/` |
+| `DEMO_BROWSER` | browser name, as in `--browser`, if not the first one installed |
+| `INJECT_HOME` | folder for the setup file and added site profiles, if not `~/.config/1claw-inject` |
 | `DEMO_HEADLESS=1` | no visible window |
 
 ### Packaging it for other people
@@ -227,9 +235,12 @@ npm run add-site -- https://example.com/login
 ```
 
 This opens the login page (nothing is typed or submitted), finds the username
-field, password field and submit button, and writes `sites/<name>.json`. It
-loads the page twice and ignores any id or name that changed, so sites that
-randomise their field names still work.
+field, password field and submit button, and writes
+`~/.config/1claw-inject/sites/<name>.json`. It loads the page twice and ignores
+any id or name that changed, so sites that randomise their field names still
+work. Profiles there are picked up by the demo and the Claude Desktop extension
+alike, and win over a built-in profile of the same name. To ship a profile with
+the project, move it into `sites/`.
 
 Then:
 
@@ -287,10 +298,11 @@ debugging pipe, which they do not have.
 | Site password | 1Claw vault only | no |
 | 1Claw account password, passkey | never stored | no |
 | Human API key | wherever you put it: the prompt, your environment, `.env`, or Claude Desktop's keychain | no |
-| Device credential (`bb_`), agent key (`ocv_`), ids, site username | `.env`, owner-only | no (git-ignored) |
+| Device credential (`bb_`), agent key (`ocv_`), ids, site username | `~/.config/1claw-inject/setup.env`, owner-only | no (outside the project) |
 | Session cookies | `cookies/<site>.json`, only with `--save-cookies` | no (git-ignored) |
 | Screenshots of signed-in pages | `screenshots/` | no (git-ignored) |
-| Site profiles (URLs and selectors) | `sites/*.json` | yes |
+| Built-in site profiles (URLs and selectors) | `sites/*.json` | yes |
+| Site profiles you add | `~/.config/1claw-inject/sites/*.json` | no (outside the project) |
 
 `.gitignore`, `.mcpbignore` and `.claudeignore` all list the same private
 files, and `.claude/settings.json` stops Claude Code from reading them.
@@ -354,7 +366,7 @@ Source map:
 
 | Symptom | Likely cause and fix |
 | --- | --- |
-| `... is missing from .env. Run: npm run bootstrap` | Setup has not been run, or not finished. Run it; finished steps are skipped. |
+| `... is missing from .../setup.env. Run: npm run bootstrap` | Setup has not been run, or not finished. Run it; finished steps are skipped. |
 | `Site "x" has not been set up` | Run `npm run bootstrap -- --site x`. |
 | Bootstrap: `requires re-authentication` (403) | The confirmation was refused. With a passkey or authenticator app enrolled, the account password is not accepted. Re-run and use the passkey flow, or `--totp`. |
 | Passkey prompt never appears | The Chrome profile holding the passkey is not the front window, or *Allow JavaScript from Apple Events* is off. Try `--passkey-manual`. |

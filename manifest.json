@@ -2,12 +2,20 @@
   "manifest_version": "0.3",
   "name": "1claw-inject",
   "display_name": "1Claw Inject",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lets Claude sign in to websites and browse them, with each password typed from a 1Claw vault. Claude never sees a password.",
-  "long_description": "Claude drives a real browser through 1Claw Browser Bridge. Signing in is one tool call that returns a status; the password is typed by the bridge from your 1Claw vault on a page Claude cannot script. Requires a one-time setup in a terminal first (`npm run bootstrap` in the project), which writes the setup file this extension reads.",
+  "long_description": "Claude drives a real browser through 1Claw Browser Bridge. Signing in is one tool call that returns a status; the password is typed by the bridge from your 1Claw vault on a page Claude cannot script. Requires a one-time setup in a terminal first: clone https://github.com/kmjones1979/1claw-inject and run `npm install && npm run bootstrap`. The extension finds that setup by itself and uses the first Chromium-family browser installed.",
   "author": {
-    "name": "1Claw Inject contributors"
+    "name": "Kevin J",
+    "url": "https://github.com/kmjones1979"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kmjones1979/1claw-inject.git"
+  },
+  "homepage": "https://github.com/kmjones1979/1claw-inject",
+  "documentation": "https://github.com/kmjones1979/1claw-inject#readme",
+  "support": "https://github.com/kmjones1979/1claw-inject/issues",
   "server": {
     "type": "node",
     "entry_point": "src/mcp-server.mjs",
@@ -17,10 +25,7 @@
         "${__dirname}/src/mcp-server.mjs"
       ],
       "env": {
-        "ONECLAW_API_KEY": "${user_config.api_key}",
-        "DEMO_ENV_FILE": "${user_config.setup_file}",
-        "DEMO_SITES_DIR": "${user_config.sites_dir}",
-        "DEMO_BROWSER": "${user_config.browser}"
+        "ONECLAW_API_KEY": "${user_config.api_key}"
       }
     }
   },
@@ -49,25 +54,6 @@
       "description": "Your 1ck_... key. Stored in the system keychain.",
       "sensitive": true,
       "required": true
-    },
-    "setup_file": {
-      "type": "file",
-      "title": "Setup file",
-      "description": "The .env file written by `npm run bootstrap`.",
-      "required": true
-    },
-    "sites_dir": {
-      "type": "directory",
-      "title": "Site profiles folder",
-      "description": "Optional. A folder of site profiles (*.json) if you have added your own. Leave empty to use the built-in ones.",
-      "required": false
-    },
-    "browser": {
-      "type": "string",
-      "title": "Browser",
-      "description": "chrome, brave, edge, chromium, vivaldi or opera.",
-      "default": "chrome",
-      "required": false
     }
   },
   "compatibility": {
@@ -84,5 +70,9 @@
     "browser",
     "login",
     "credentials"
+  ],
+  "license": "Apache-2.0",
+  "privacy_policies": [
+    "https://github.com/kmjones1979/1claw-inject/blob/main/PRIVACY.md"
   ]
 }

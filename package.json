@@ -1,6 +1,6 @@
 {
   "name": "1claw-inject",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Sign in to websites from an AI agent with the password held in a 1Claw vault and typed by 1Claw Browser Bridge. Terminal demo plus a Claude Desktop (MCP) server.",
   "engines": {
