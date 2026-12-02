@@ -169,6 +169,11 @@ Run `npm run bootstrap` first. Then install it one of two ways.
 
 **As an extension (recommended).**
 
+Download
+[`1claw-inject.mcpb`](https://github.com/kmjones1979/1claw-inject/releases/latest/download/1claw-inject.mcpb)
+from the [latest release](https://github.com/kmjones1979/1claw-inject/releases/latest),
+or build it yourself:
+
 ```bash
 npm run pack          # builds 1claw-inject.mcpb
 ```
