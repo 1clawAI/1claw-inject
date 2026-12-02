@@ -1,0 +1,11 @@
+# Never ship credentials, sessions or pictures of signed-in pages in the bundle.
+.env
+.env.*
+cookies/
+cookies.json
+screenshots/
+proof-signed-in.png
+debug/
+*.mcpb
+.git/
+.claude/

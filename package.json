@@ -1,0 +1,27 @@
+{
+  "name": "1claw-inject",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Sign in to websites from an AI agent with the password held in a 1Claw vault and typed by 1Claw Browser Bridge. Terminal demo plus a Claude Desktop (MCP) server.",
+  "engines": {
+    "node": ">=20.10"
+  },
+  "scripts": {
+    "bootstrap": "node scripts/bootstrap.mjs",
+    "demo": "node src/demo.mjs",
+    "demo:headless": "node src/demo.mjs --headless",
+    "show": "node scripts/show-logged-in.mjs",
+    "mcp": "node src/mcp-server.mjs",
+    "add-site": "node scripts/add-site.mjs",
+    "pack": "npx --yes @anthropic-ai/mcpb@2.1.2 pack . 1claw-inject.mcpb",
+    "test": "node test/selftest.mjs"
+  },
+  "dependencies": {
+    "@1claw/browser-bridge": "^0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "puppeteer-core": "^26.0.0",
+    "zod": "^4.6.7"
+  },
+  "license": "Apache-2.0",
+  "private": true
+}

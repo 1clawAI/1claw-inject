@@ -1,0 +1,192 @@
+// One bridged browser session: the bridge, the browser it launched, and an
+// "agent" tab driven by stock Puppeteer through the bridge's gated endpoint.
+// Shared by the terminal demo and the Claude Desktop (MCP) server.
+// Nothing here writes to stdout: the MCP server owns stdout for its protocol.
+import puppeteer from "puppeteer-core";
+import { SaasDriver, startBridge } from "@1claw/browser-bridge";
+import { BRIDGE_VERSION, ENV_FILE, oneclaw, siteValue } from "./lib.mjs";
+
+const SHARED = ["ONECLAW_BRIDGE_CREDENTIAL", "ONECLAW_AGENT_ID", "ONECLAW_AGENT_API_KEY"];
+
+/** The first setup value missing for these sites, as a message fit to show, or null. */
+export function missingSetup(state, sites) {
+  const k = SHARED.find((name) => !state[name]);
+  if (k) return `${k} is missing from ${ENV_FILE}. Run: npm run bootstrap`;
+  for (const site of sites) {
+    if (!siteValue(state, site.name, "BINDING_ID") || !siteValue(state, site.name, "USERNAME")) {
+      return `Site "${site.name}" has not been set up. Run: npm run bootstrap -- --site ${site.name}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * The hosted vault's binding stores which secret and which hosts, but not the
+ * username or form selectors, and the fill happens on a page the agent cannot
+ * script. So the bridge has to type the email too. This wraps the hosted driver
+ * and adds those non-secret details to each grant; the vault still decides
+ * whether the fill may happen, and is still the only place the password lives.
+ */
+class WithLoginForm {
+  #inner; #forms;
+  /** @param forms Map of binding id -> { username, usernameSelector, submitSelector } */
+  constructor(inner, forms) { this.#inner = inner; this.#forms = forms; }
+  capabilities() { return this.#inner.capabilities(); }
+  openSession(ctx) { return this.#inner.openSession(ctx); }
+  closeSession(id) { return this.#inner.closeSession(id); }
+  consumeFill(grant) { return this.#inner.consumeFill(grant); }
+  audit(event) { return this.#inner.audit(event); }
+  policySnapshot() { return this.#inner.policySnapshot(); }
+  async authorizeFill(req) {
+    const decision = await this.#inner.authorizeFill(req);
+    return decision.kind === "grant" ? { ...decision, ...this.#forms.get(decision.bindingId) } : decision;
+  }
+}
+
+/**
+ * Start the bridge and connect the agent tab. One browser serves every site
+ * passed in; `login(name)` signs in to one of them.
+ * @returns {{ sites, page, login(name, hooks?), close() }}
+ */
+export async function openSession({ cfg, humanKey, browserPath, headless = false, sites }) {
+  const byName = new Map(sites.map((site) => [site.name, site]));
+  const bindingOf = (site) => siteValue(cfg, site.name, "BINDING_ID");
+  const apiUrl = (cfg.ONECLAW_API_URL || "https://api.1claw.co").replace(/\/$/, "");
+
+  // The agent's own short-lived JWT, minted fresh each run from its ocv_ key.
+  const { access_token: agentToken } = await oneclaw(apiUrl)("POST", "/v1/auth/agent-token", {
+    body: { agent_id: cfg.ONECLAW_AGENT_ID, api_key: cfg.ONECLAW_AGENT_API_KEY },
+    what: "minting the agent token",
+  });
+
+  const backend = new WithLoginForm(
+    new SaasDriver({
+      baseUrl: apiUrl,
+      bridgeCredential: cfg.ONECLAW_BRIDGE_CREDENTIAL,
+      userToken: humanKey,
+      agentToken,
+      agentId: cfg.ONECLAW_AGENT_ID,
+      bridgeVersion: BRIDGE_VERSION,
+    }),
+    new Map(sites.map((site) => [bindingOf(site), {
+      username: siteValue(cfg, site.name, "USERNAME"),
+      ...(site.usernameSelector ? { usernameSelector: site.usernameSelector } : {}),
+      ...(site.submitSelector ? { submitSelector: site.submitSelector } : {}),
+    }])),
+  );
+
+  const bridge = await startBridge({
+    executablePath: browserPath,
+    backend,
+    host: "127.0.0.1",
+    port: 0,
+    args: headless ? ["--headless=new"] : [],
+  });
+
+  let browser, page;
+  try {
+    // ---- From here down is "the agent": a stock Puppeteer client. ----
+    browser = await puppeteer.connect({ browserWSEndpoint: bridge.url, defaultViewport: null });
+    page = await browser.newPage();
+  } catch (err) {
+    await bridge.close().catch(() => {});
+    throw err;
+  }
+
+  // A grant is tied to the page's navigation count ("generation") so it cannot
+  // be spent on whatever loads later. Count the same events the bridge counts.
+  let generation = 0;
+  page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) generation++; });
+
+  /**
+   * Open the login page and ask the bridge to sign in. Returns the bridge's
+   * answer, which is everything the agent learns: a status, never the password.
+   */
+  async function login(name, { beforeFill } = {}) {
+    const site = byName.get(name);
+    if (!site) throw new Error(`Site "${name}" is not part of this session.`);
+    const origin = site.origin;
+    await page.goto(site.loginUrl, { waitUntil: "domcontentloaded" });
+    // Let late history changes land before asking, or the grant is stale on arrival.
+    for (let last = -1, quiet = 0; quiet < 8; ) {
+      if (generation === last) quiet++; else { quiet = 0; last = generation; }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await beforeFill?.(page);
+
+    // What the agent observed about the form it wants filled. The vault checks
+    // these against the binding; the bridge re-checks the generation itself.
+    const form = await page.evaluate((sel) => {
+      const f = document.querySelector(sel)?.form;
+      // A plain loop on purpose: this site's JS library replaces Array.from with
+      // a version that ignores the mapping function.
+      const fieldNames = [];
+      for (const el of f?.elements ?? []) if (typeof el.name === "string" && el.name) fieldNames.push(el.name);
+      return {
+        actionOrigin: f ? new URL(f.getAttribute("action") ?? "", location.href).origin : location.origin,
+        path: location.pathname,
+        fieldNames,
+      };
+    }, site.passwordSelector);
+    const targetId = page.target()._targetId;
+    const observe = () => ({
+      tabOrigin: origin,
+      frameOrigin: origin,
+      formActionOrigin: form.actionOrigin,
+      frameId: targetId,
+      generation,
+      formPath: form.path,
+      fieldNames: form.fieldNames,
+      redirectChain: [],
+      currentGeneration: generation,
+    });
+
+    const t0 = Date.now();
+    const result = await bridge.callTool(
+      "request_fill",
+      { binding_id: bindingOf(site), target_id: targetId, selector: site.passwordSelector },
+      observe,
+    );
+    return { result, ms: Date.now() - t0 };
+  }
+
+  return {
+    sites,
+    page,
+    login,
+    async close() {
+      await browser.disconnect().catch(() => {});
+      await bridge.close().catch(() => {});
+    },
+  };
+}
+
+/**
+ * Is this tab signed in to the site? Opens the site's `signedInUrl` (a page it
+ * only serves to a signed-in user) when the profile names one, otherwise the
+ * login page, and reports what came back.
+ */
+export async function checkSignedIn(page, site, username = "") {
+  const strong = !!site.signedInUrl;
+  const res = await page.goto(site.signedInUrl || site.loginUrl, { waitUntil: "domcontentloaded" });
+  const seen = await page.evaluate((username, passwordSelector, profileSel) => {
+    const has = (v) => !!username && typeof v === "string" && v.toLowerCase().includes(username.toLowerCase());
+    let showsUsername = has(document.body?.innerText);
+    for (const el of document.querySelectorAll("input")) if (has(el.value)) showsUsername = true;
+    return {
+      title: document.title,
+      heading: document.querySelector("h1, h2, h3")?.textContent.replace(/\s+/g, " ").trim().slice(0, 80) ?? "",
+      showsUsername,
+      member: (profileSel && document.querySelector(profileSel)?.textContent.replace(/\s+/g, " ").trim()) || "",
+      profileUrl: (profileSel && document.querySelector(profileSel)?.href) || "",
+      hasLogout: !!document.querySelector('a[href*="logout" i], a[href*="signout" i], a[href*="sign_out" i]'),
+      hasLoginForm: !!document.querySelector(passwordSelector),
+    };
+  }, username, site.passwordSelector, site.profileLinkSelector ?? "");
+  const status = res?.status() ?? 0;
+  const movedOffLogin = new URL(page.url()).pathname !== new URL(site.loginUrl).pathname;
+  // With a signed-in-only page, getting it is the proof. Without one, fall back
+  // to softer signs: the login form is gone and we were sent somewhere else.
+  const signedIn = status > 0 && status < 400 && !seen.hasLoginForm && (strong || seen.hasLogout || movedOffLogin);
+  return { status, url: page.url(), strong, signedIn, ...seen };
+}

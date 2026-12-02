@@ -1,0 +1,11 @@
+# Files an AI coding assistant should not read or send anywhere.
+# Claude Code enforces this through .claude/settings.json (permissions.deny);
+# this file states the same list for tools that read .claudeignore.
+.env
+.env.*
+!.env.example
+cookies/
+cookies.json
+screenshots/
+debug/
+*.mcpb

@@ -1,0 +1,376 @@
+# 1Claw Inject
+
+Let an AI agent sign in to a website without ever holding the password.
+
+The agent drives a real browser. When it needs to log in, it asks
+[1Claw Browser Bridge](https://github.com/1clawAI/browser-bridge) to do it. The
+bridge takes the password from your [1Claw](https://1claw.co) vault and types it
+on a page the agent cannot see or script. The agent gets back
+`{"status":"filled"}` and a signed-in browser. Nothing else.
+
+```
+  agent  ──────CDP──────▶  Browser Bridge  ──────▶  browser
+  (script or Claude)             │   ▲                (the page)
+                                 │   └── types the password here
+                                 ▼
+                            1Claw vault
+                        (holds the password)
+```
+
+This repo is a working example of that, in two forms:
+
+- **A terminal demo** (`npm run demo`): a Puppeteer script plays the agent. It
+  shows a members-only page refusing it, signs in through the bridge, shows the
+  same page now open, then browses around and saves screenshots.
+- **A Claude Desktop extension** (an MCP server): Claude is the agent. It gets a
+  "sign in" tool that returns a status, and tools to open and read pages.
+
+It ships with one site profile, [exalumnos.com](https://exalumnos.com), and a
+command that builds a profile for another site from its login page.
+
+> This is a demo, not an official 1Claw product. It was built against
+> `@1claw/browser-bridge` 0.1.0.
+
+## Contents
+
+- [What you need](#what-you-need)
+- [Quick start](#quick-start)
+- [Setup in detail](#setup-in-detail)
+- [The terminal demo](#the-terminal-demo)
+- [Claude Desktop](#claude-desktop)
+- [Adding another site](#adding-another-site)
+- [Choosing the browser](#choosing-the-browser)
+- [What is stored where](#what-is-stored-where)
+- [How it works](#how-it-works)
+- [Limits](#limits)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [License](#license)
+
+## What you need
+
+- Node.js 20.10 or newer
+- A Chromium-family browser (Chrome, Brave, Edge, Chromium, Vivaldi, Opera)
+- A 1Claw account and a Human API key (`1ck_...`)
+- An account on the site you want to sign in to
+- macOS or Linux
+
+## Quick start
+
+```bash
+git clone https://github.com/kmjones1979/1claw-inject.git && cd 1claw-inject
+npm install
+npm run bootstrap     # one-time setup; prompts for what it needs
+npm run demo          # watch it sign in
+```
+
+## Setup in detail
+
+`npm run bootstrap` does the one-time 1Claw setup for a site. It asks for:
+
+| Input | Env var (optional) | Used for |
+| --- | --- | --- |
+| 1Claw Human API key | `ONECLAW_API_KEY` | creating everything below |
+| Site username or email | `<SITE>_EMAIL`, e.g. `EXALUMNOS_EMAIL` | typed by the bridge at login |
+| Site password | `<SITE>_PASSWORD` | stored in the vault |
+
+Secrets are prompted for with hidden input. You can instead put them in `.env`
+(see `.env.example`) or the environment. They are never accepted as
+command-line arguments, which would expose them in `ps` and shell history.
+
+It then:
+
+1. finds or creates a vault called `browser-use-demo`
+2. stores the site password at `<site>/password`
+3. creates an agent, which may ask for a fill but can never collect a password
+4. grants that agent read access to that one secret path
+5. pairs this machine as a bridge device
+6. creates a browser binding: this secret may be typed into these hosts
+
+Steps 1, 3 and 5 are shared by every site. Each site gets its own secret, policy
+and binding. Re-running is safe: finished steps are skipped and the password is
+stored again, which is also how you update it after changing it.
+
+### The step-up confirmation
+
+Steps 5 and 6 need more than the API key: 1Claw requires you to confirm them.
+Bootstrap picks the method your account needs.
+
+- **Passkey** (detected automatically). On macOS a 1Claw tab opens in your own
+  Chrome and you approve the passkey prompt, once per step. This needs a
+  one-time Chrome setting, which the script asks for:
+  *View > Developer > Allow JavaScript from Apple Events*. Bring the Chrome
+  profile that holds the passkey to the front first, and switch the setting off
+  again afterwards.
+  - `--passkey-window` uses a separate blank-profile Chrome window instead.
+    That suits a passkey in iCloud Keychain or on a security key.
+  - `--passkey-manual` prints one line to paste into the browser console on
+    `1claw.co`, and you paste the result back.
+- **Authenticator app**: run `npm run bootstrap -- --totp`.
+- **Password only**: you are asked for your 1Claw account password.
+
+Once a passkey or authenticator app is enrolled, 1Claw refuses the account
+password for these steps. Do not retry a wrong password repeatedly: failed
+attempts count toward an account lockout.
+
+## The terminal demo
+
+```bash
+npm run demo                      # visible browser, stays open until you press Enter
+npm run demo -- --site <name>     # a site other than the default
+npm run demo:headless             # no window
+npm run demo -- --close           # close the browser as soon as it finishes
+npm run demo -- --save-cookies    # also save the session cookies (see below)
+```
+
+What it does:
+
+1. **Signed out.** The agent asks for a page the site only serves to a
+   signed-in user, and is refused.
+2. **Sign in.** The agent opens the login page and calls `request_fill`. The
+   demo prints the full reply, which is everything the agent learns.
+3. **Signed in.** The agent asks for the same page again, in the same tab, and
+   now gets it. The demo reports the HTTP status, whether the page shows the
+   account's username, and whether a logout link is present.
+4. **Browse.** It visits the pages in the site profile's `tour`, scrolling each.
+   It only views pages; nothing is submitted.
+
+Each run saves full-page screenshots of the agent's tab to
+`screenshots/<site>/<date_time>/`. There is no picture of the password being
+typed: that happens on a page the agent cannot see.
+
+### Showing it signed in
+
+```bash
+npm run demo -- --save-cookies    # writes cookies/<site>.json, owner-only
+npm run show                      # opens a normal browser window, already signed in
+```
+
+The cookie file is in the format cookie-editor browser extensions import.
+**Treat it like a password.** Whoever has it is signed in as you until the
+session expires or you log out. Delete it when you are done.
+
+## Claude Desktop
+
+The MCP server gives Claude four tools:
+
+| Tool | What Claude supplies | What Claude gets back |
+| --- | --- | --- |
+| `inject_sites` | nothing | the sites that are set up |
+| `inject_login` | a site name | whether the browser is now signed in |
+| `inject_open` | a URL on a set-up site | the page's title, text and links |
+| `inject_screenshot` | nothing | a picture of the current page |
+
+Claude cannot choose the login URL, the account or the password, cannot open
+sites that are not set up, and has no tool that returns cookies or runs script.
+The browser window opens on the first tool call.
+
+Run `npm run bootstrap` first. Then install it one of two ways.
+
+**As an extension (recommended).**
+
+```bash
+npm run pack          # builds 1claw-inject.mcpb
+```
+
+Open `1claw-inject.mcpb` with Claude Desktop. It asks for your Human API key
+(kept in the system keychain) and the path to this project's `.env`.
+
+**By hand.** Add this to Claude Desktop's `claude_desktop_config.json` (Settings
+> Developer > Edit Config), with your own path:
+
+```json
+{
+  "mcpServers": {
+    "1claw-inject": {
+      "command": "node",
+      "args": ["/absolute/path/to/1claw-inject/src/mcp-server.mjs"],
+      "env": { "ONECLAW_API_KEY": "1ck_..." }
+    }
+  }
+}
+```
+
+Leave out `env` if the key is already in the project's `.env`. Restart Claude
+Desktop, then ask it something like *"Sign in to exalumnos and tell me what is
+on my home page."*
+
+Server settings, all optional environment variables:
+
+| Variable | Meaning |
+| --- | --- |
+| `ONECLAW_API_KEY` | Human API key, if not in the setup file |
+| `DEMO_ENV_FILE` | path to the setup file, if not the project's `.env` |
+| `DEMO_SITES_DIR` | folder of site profiles, if not the project's `sites/` |
+| `DEMO_BROWSER` | browser name, as in `--browser` |
+| `DEMO_HEADLESS=1` | no visible window |
+
+### Packaging it for other people
+
+The bundle contains code and site profiles only. `.mcpbignore` keeps `.env`,
+cookies and screenshots out, and `npm run pack` output can be checked with
+`unzip -l 1claw-inject.mcpb`. Each person still needs their own 1Claw account
+and must run `npm run bootstrap` once in a terminal, because pairing a device
+and creating a binding need their own confirmation. A fully click-to-install
+experience would need that setup moved out of the terminal, which this demo
+does not do.
+
+## Adding another site
+
+```bash
+npm run add-site -- https://example.com/login
+```
+
+This opens the login page (nothing is typed or submitted), finds the username
+field, password field and submit button, and writes `sites/<name>.json`. It
+loads the page twice and ignores any id or name that changed, so sites that
+randomise their field names still work.
+
+Then:
+
+```bash
+npm run bootstrap -- --site <name>
+npm run demo -- --site <name>
+```
+
+Review the generated file first. Two optional fields cannot be discovered
+without an account and make the demo much stronger:
+
+```json
+{
+  "name": "example",
+  "loginUrl": "https://example.com/login",
+  "allowedHosts": ["example.com", "www.example.com"],
+  "usernameSelector": "#login-form input[name=\"email\"]",
+  "passwordSelector": "#login-form #password",
+  "submitSelector": "#login-form button[type=\"submit\"]",
+  "signedInUrl": "https://example.com/account",
+  "profileLinkSelector": "a.my-profile",
+  "tour": [["inbox", "/messages"], ["settings", "/account/settings"]]
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `loginUrl` | yes | the page with the login form; must be `https` |
+| `allowedHosts` | yes | bare hostnames the password may be typed into |
+| `passwordSelector` | yes | CSS selector for the password field |
+| `usernameSelector` | no | the username field; omit if the site remembers it |
+| `submitSelector` | no | the submit button; omit to press Enter |
+| `signedInUrl` | no | a page served only to a signed-in user. Without it the demo falls back to weaker signs (login form gone, logout link present) |
+| `profileLinkSelector` | no | a link to the user's own profile once signed in |
+| `tour` | no | `[label, path]` pages to browse after signing in. Use view-only pages |
+
+Site profiles hold no secrets and are safe to commit.
+
+## Choosing the browser
+
+```bash
+npm run demo -- --list-browsers     # what is installed here
+npm run demo -- --browser brave     # chrome, chrome-canary, chrome-beta, chromium, brave, edge, vivaldi, opera
+npm run demo -- --chrome /path/to/any/chromium-based/binary
+```
+
+`npm run show` and `npm run add-site` take the same options. Firefox and Safari
+cannot be used: the bridge starts the browser and talks to it over Chromium's
+debugging pipe, which they do not have.
+
+## What is stored where
+
+| What | Where | Committed? |
+| --- | --- | --- |
+| Site password | 1Claw vault only | no |
+| 1Claw account password, passkey | never stored | no |
+| Human API key | wherever you put it: the prompt, your environment, `.env`, or Claude Desktop's keychain | no |
+| Device credential (`bb_`), agent key (`ocv_`), ids, site username | `.env`, owner-only | no (git-ignored) |
+| Session cookies | `cookies/<site>.json`, only with `--save-cookies` | no (git-ignored) |
+| Screenshots of signed-in pages | `screenshots/` | no (git-ignored) |
+| Site profiles (URLs and selectors) | `sites/*.json` | yes |
+
+`.gitignore`, `.mcpbignore` and `.claudeignore` all list the same private
+files, and `.claude/settings.json` stops Claude Code from reading them.
+
+## How it works
+
+- **The bridge owns the browser.** It launches the browser over a pipe, with no
+  debugging port, and is the only process attached to it. The agent connects to
+  the bridge as if it were the browser, and every command it sends crosses an
+  allowlist.
+- **A fill happens somewhere the agent is not.** The bridge opens a new page in
+  the agent's browser context, navigates to the binding's own login URL, types
+  the username and password, submits, and closes the page. The session cookie
+  belongs to the browser context, so the agent's own tab is now signed in.
+- **Three credentials, three roles.** The device credential says which machine,
+  the Human API key says which person, and the agent token says which agent.
+  The agent may ask *whether* a fill is allowed; only the person's credential
+  may collect the secret, and it does so inside the bridge.
+- **One addition of this demo.** The hosted binding stores which secret and
+  which hosts, but not the username or form selectors. `src/session.mjs` wraps
+  the hosted driver and adds those from the site profile to each grant. The
+  vault still decides whether a fill happens.
+
+Source map:
+
+| File | Role |
+| --- | --- |
+| `scripts/bootstrap.mjs` | one-time 1Claw setup for a site |
+| `scripts/add-site.mjs` | builds a site profile from a login page |
+| `scripts/show-logged-in.mjs` | opens a browser signed in from saved cookies |
+| `src/demo.mjs` | the terminal demo |
+| `src/mcp-server.mjs` | the Claude Desktop / MCP server |
+| `src/session.mjs` | bridge + browser + agent tab, shared by both |
+| `src/passkey.mjs` | passkey confirmation during bootstrap |
+| `src/browsers.mjs` | which browser to drive |
+| `src/lib.mjs` | site profiles, `.env`, prompts, API client |
+| `sites/*.json` | site profiles |
+| `manifest.json` | Claude Desktop extension manifest |
+| `test/selftest.mjs` | offline end-to-end test |
+
+## Limits
+
+- **Single-page logins only.** Username and password must be on the same page.
+  Sites that ask for the username first and the password on a second page are
+  not supported by the bridge's fill.
+- **No CAPTCHA, no two-factor.** If the site adds either at login, the fill
+  will type and submit but the site will not sign in.
+- **"Filled" is not "signed in".** The bridge reports `filled` once it has
+  typed and submitted, even if the site rejects the login. The demo and the
+  `inject_login` tool both check the result themselves.
+- **The agent can read what a signed-in user can read.** Keeping the password
+  from the agent does not limit what it does with the session. Page text
+  returned to Claude is website content and may contain text written by others.
+- **The human key is held by the running process.** The bridge needs it to open
+  a session and collect the secret. Run it as something you started, not as a
+  background service.
+- **Unverified combinations.** Only Google Chrome on macOS has been run end to
+  end. Other Chromium browsers and Linux should work but have not been tried.
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| `... is missing from .env. Run: npm run bootstrap` | Setup has not been run, or not finished. Run it; finished steps are skipped. |
+| `Site "x" has not been set up` | Run `npm run bootstrap -- --site x`. |
+| Bootstrap: `requires re-authentication` (403) | The confirmation was refused. With a passkey or authenticator app enrolled, the account password is not accepted. Re-run and use the passkey flow, or `--totp`. |
+| Passkey prompt never appears | The Chrome profile holding the passkey is not the front window, or *Allow JavaScript from Apple Events* is off. Try `--passkey-manual`. |
+| Demo: `browser bridge vault call failed (4xx)` | 1Claw rejected the request. The message names the reason. A 403 on a fill usually means the page's host is not in the binding's `allowedHosts`. |
+| `request_fill -> {"status":"aborted"}` | The login page navigated between the request and the typing. Run it again. |
+| Fill reports `filled` but `signed in: no` | Wrong stored username or password (re-run bootstrap for that site), or the site wants a CAPTCHA or second factor. |
+| Fill reports `error` | A selector in the site profile did not match. Check them against the live page, or regenerate with `npm run add-site -- <url> --force`. |
+| Claude Desktop shows no tools | Check the path in the config, that `npm install` was run, and Claude Desktop's MCP log for the server's error output. |
+
+## Development
+
+```bash
+npm test
+```
+
+runs the offline self-test: the real bootstrap, demo, cookie export, `add-site`
+and MCP server against a local stand-in for the 1Claw API and a local copy of a
+login form, in a real headless browser. It needs no account and touches neither
+real service. It proves the wiring, not that the real API or a real site agree
+with the stand-ins.
+
+## License
+
+[Apache-2.0](LICENSE).
