@@ -30,7 +30,7 @@ It ships with one site profile, [exalumnos.com](https://exalumnos.com), and
 builds a profile for another site from its login page.
 
 > This is a demo, not an official 1Claw product. It was built against
-> `@1claw/browser-bridge` 0.1.0.
+> `@1claw/browser-bridge` 0.2.0.
 
 ## Contents
 
@@ -52,7 +52,7 @@ builds a profile for another site from its login page.
 
 - Node.js 20.10 or newer
 - A Chromium-family browser (Chrome, Brave, Edge, Chromium, Vivaldi, Opera)
-- A 1Claw account and a Human API key (`1ck_...`)
+- A 1Claw account (a Human API key only for the older `--with-key` setup)
 - An account on the site you want to sign in to
 - macOS or Linux
 
@@ -62,10 +62,11 @@ builds a profile for another site from its login page.
 
 1. Download
    [`1claw-inject.mcpb`](https://github.com/kmjones1979/1claw-inject/releases/latest/download/1claw-inject.mcpb)
-   and open it with Claude Desktop. Paste your 1Claw Human API key when asked.
+   and open it with Claude Desktop. There is nothing to fill in.
 2. Ask Claude: *"Set up sign-in for https://example.com/login."*
-3. A page opens in your browser. Type the site's username and password there
-   and confirm with 1Claw. Claude does not see that page.
+3. 1Claw's approval page opens in your browser. Check it shows the code Claude
+   gave you, type the site's password there and approve. Claude does not see
+   that page.
 4. Ask Claude to sign in and read something.
 
 **In a terminal, from a clone:**
@@ -73,7 +74,7 @@ builds a profile for another site from its login page.
 ```bash
 git clone https://github.com/kmjones1979/1claw-inject.git && cd 1claw-inject
 npm install
-npm run bootstrap     # one-time setup; prompts for what it needs
+npm run bootstrap     # one-time setup; you approve it on 1claw.co
 npm run demo          # watch it sign in
 ```
 
@@ -88,9 +89,39 @@ All three write to the same place, so a site set up one way works in the others.
 
 ## Setup in detail
 
-Setup is the same six steps whether Claude Desktop starts it or you run
-`npm run bootstrap`; only where you type differs (a local page, or the
-terminal). This section describes the terminal form. It asks for:
+Setup is the same whether Claude Desktop starts it or you run
+`npm run bootstrap`. It goes through 1Claw's own approval page:
+
+1. The tool asks 1Claw for a setup request, naming the site, its login page and
+   this machine. It gets back a short code and an approval link.
+2. You open the link, signed in to 1Claw. The page shows the code, the device,
+   the site and where the request came from. You type the site's password
+   there and approve with one passkey or authenticator confirmation.
+3. The tool collects a device credential and an agent key, once, and writes
+   them to `~/.config/1claw-inject/setup.env`, readable only by you.
+
+That one approval stores the password in your vault, creates the browser
+binding (this secret may be typed into these hosts), pairs this machine as a
+bridge device, and gives a new agent read access to that one secret. A second
+site reuses the device and the agent. On a machine first set up with an API
+key, the pairing is kept but the first approval creates a new agent, because
+the old one cannot read from the vault approvals store into.
+
+No Human API key is involved in setup, and the site password never passes
+through this project: you type it on `1claw.co`. Running setup again for a site
+stores a new password. A request expires after 15 minutes.
+
+**Always check the code.** The approval page is the only thing standing between
+a request and your vault. Approve only a request you started, showing the code
+you were given.
+
+If you set up with version 1.0.0, which wrote to the project's `.env`,
+`npm run bootstrap` moves that file's setup across before doing anything else.
+
+### Setting up with an API key instead
+
+`npm run bootstrap -- --with-key` is the older way, done entirely from the
+terminal. It asks for:
 
 | Input | Env var (optional) | Used for |
 | --- | --- | --- |
@@ -102,11 +133,6 @@ Secrets are prompted for with hidden input. You can instead put them in `.env`
 (see `.env.example`) or the environment. They are never accepted as
 command-line arguments, which would expose them in `ps` and shell history.
 
-What bootstrap creates is written to `~/.config/1claw-inject/setup.env`,
-readable only by you. It is kept outside the project so that the Claude Desktop
-extension finds it too. If you set up with an earlier version, which wrote to
-the project's `.env`, run `npm run bootstrap` once more to move it.
-
 It then:
 
 1. finds or creates a vault called `browser-use-demo`
@@ -116,16 +142,14 @@ It then:
 5. pairs this machine as a bridge device
 6. creates a browser binding: this secret may be typed into these hosts
 
-Steps 1, 3 and 5 are shared by every site. Each site gets its own secret, policy
-and binding. Re-running is safe: finished steps are skipped and the password is
-stored again, which is also how you update it after changing it.
+Finished steps are skipped on a re-run. Use this way if your organisation
+requires approvals for creating policies, which the approval page cannot yet
+complete.
 
-### The step-up confirmation
+### The step-up confirmation (with `--with-key`)
 
 Steps 5 and 6 need more than the API key: 1Claw requires you to confirm them.
-Setup picks the method your account needs. Started from Claude Desktop, the
-setup page asks for the same things; tick its authenticator-app box instead of
-passing `--totp`.
+Setup picks the method your account needs.
 
 - **Passkey** (detected automatically). On macOS a 1Claw tab opens in your own
   Chrome and you approve the passkey prompt, once per step. This needs a
@@ -188,7 +212,7 @@ The MCP server gives Claude five tools:
 | Tool | What Claude supplies | What Claude gets back |
 | --- | --- | --- |
 | `inject_sites` | nothing | the sites that are set up, and any setup in progress |
-| `inject_setup` | a login page URL, or the name of an existing profile | a status and the address of the local setup page |
+| `inject_setup` | a login page URL or the name of an existing profile, and optionally your username | a status, a short code and the link to 1Claw's approval page |
 | `inject_login` | a site name | whether the browser is now signed in |
 | `inject_open` | a URL on a set-up site | the page's title, text and links |
 | `inject_screenshot` | nothing | a picture of the current page |
@@ -200,22 +224,23 @@ window opens on the first tool call.
 ### Setting up a site from Claude
 
 Ask Claude to set up a site and give it the login page. `inject_setup` builds
-the site profile from that page if there is none, then opens a page on
-`127.0.0.1` in your own browser and returns straight away. On that page you:
+the site profile from that page if there is none, asks 1Claw for a setup
+request, opens 1Claw's approval page in your own browser and returns straight
+away with a short code. On that page you:
 
-1. check the site name and login address shown at the top,
-2. type the site's username and password,
-3. confirm with 1Claw when asked (passkey, authenticator code or account
-   password, as your account requires).
+1. sign in to 1Claw if you are not already,
+2. check the code matches the one Claude told you, and that the site and login
+   address are the ones you meant,
+3. type the site's password (and username, if Claude did not pass it),
+4. approve with your passkey or authenticator app.
 
-The page shows the six steps as they finish. Then tell Claude you are done.
-Running it again for the same site stores a new password.
+Then tell Claude you are done. Running it again for the same site stores a new
+password.
 
-What you type goes from that page to the extension and on to 1Claw. It is never
-put in a tool result, so Claude does not receive it. Claude does choose the
-login address it passes in, which is why the page shows it for you to check:
-only `https` pages are accepted, and nothing is stored or bound until you type
-the password and confirm with 1Claw yourself.
+What you type goes to 1Claw and nowhere else: not to this extension, and not to
+Claude. Claude does choose the login address it passes in, which is why the
+approval page shows it for you to check. Only `https` pages are accepted, and
+nothing is stored or bound until you approve.
 
 ### Installing
 
@@ -230,10 +255,9 @@ or build it yourself:
 npm run pack          # builds 1claw-inject.mcpb
 ```
 
-Open `1claw-inject.mcpb` with Claude Desktop. It asks for one thing, your Human
-API key, which is kept in the system keychain. It finds the setup file and any
-site profiles you added by itself, and uses the first Chromium-family browser
-installed.
+Open `1claw-inject.mcpb` with Claude Desktop. It asks for nothing: it finds
+the setup file and any site profiles you added by itself, and uses the first
+Chromium-family browser installed.
 
 **By hand.** Add this to Claude Desktop's `claude_desktop_config.json` (Settings
 > Developer > Edit Config):
@@ -243,16 +267,14 @@ installed.
   "mcpServers": {
     "1claw-inject": {
       "command": "npx",
-      "args": ["-y", "github:kmjones1979/1claw-inject", "mcp"],
-      "env": { "ONECLAW_API_KEY": "1ck_..." }
+      "args": ["-y", "github:kmjones1979/1claw-inject", "mcp"]
     }
   }
 }
 ```
 
 From a clone, use `"command": "node"` and
-`"args": ["/absolute/path/to/1claw-inject/src/mcp-server.mjs"]` instead, and
-leave out `env` if the key is already in the project's `.env`. Restart Claude
+`"args": ["/absolute/path/to/1claw-inject/src/mcp-server.mjs"]` instead. Restart Claude
 Desktop, then ask it something like *"Sign in to exalumnos and tell me what is
 on my home page."*
 
@@ -260,20 +282,20 @@ Server settings, all optional environment variables:
 
 | Variable | Meaning |
 | --- | --- |
-| `ONECLAW_API_KEY` | Human API key, if not in the setup file |
 | `DEMO_ENV_FILE` | path to the setup file, if not `~/.config/1claw-inject/setup.env` |
 | `DEMO_SITES_DIR` | the only folder of site profiles to use, instead of the built-in ones plus `~/.config/1claw-inject/sites/` |
 | `DEMO_BROWSER` | browser name, as in `--browser`, if not the first one installed |
 | `INJECT_HOME` | folder for the setup file and added site profiles, if not `~/.config/1claw-inject` |
 | `DEMO_HEADLESS=1` | no visible window |
+| `DEMO_TRACE_DIR` | a folder to debug a failed sign-in: each step of the fill is logged and the bridge's pictures of the login page are saved there. They never show the password being typed, but may show your username, so keep the folder private |
 
 ### Packaging it for other people
 
 The bundle contains code and site profiles only. `.mcpbignore` keeps `.env`,
 cookies and screenshots out, and `npm run pack` output can be checked with
 `unzip -l 1claw-inject.mcpb`. Each person needs their own 1Claw account and
-Human API key, and sets up their own sites from Claude as described above:
-pairing a device and creating a binding need their own confirmation.
+sets up their own sites from Claude as described above: pairing a device and
+creating a binding need their own approval.
 
 The package also has a command-line entry point, `1claw-inject`
 (`setup`, `add-site`, `demo`, `show`, `mcp`), which is what the `npx` lines in
@@ -350,7 +372,7 @@ debugging pipe, which they do not have.
 | --- | --- | --- |
 | Site password | 1Claw vault only | no |
 | 1Claw account password, passkey | never stored | no |
-| Human API key | wherever you put it: the prompt, your environment, `.env`, or Claude Desktop's keychain | no |
+| Human API key | not used, except by `--with-key` setup: then wherever you put it (the prompt, your environment or `.env`) | no |
 | Device credential (`bb_`), agent key (`ocv_`), ids, site username | `~/.config/1claw-inject/setup.env`, owner-only | no (outside the project) |
 | Session cookies | `cookies/<site>.json`, only with `--save-cookies` | no (git-ignored) |
 | Screenshots of signed-in pages | `screenshots/` | no (git-ignored) |
@@ -370,10 +392,10 @@ files, and `.claude/settings.json` stops Claude Code from reading them.
   the agent's browser context, navigates to the binding's own login URL, types
   the username and password, submits, and closes the page. The session cookie
   belongs to the browser context, so the agent's own tab is now signed in.
-- **Three credentials, three roles.** The device credential says which machine,
-  the Human API key says which person, and the agent token says which agent.
-  The agent may ask *whether* a fill is allowed; only the person's credential
-  may collect the secret, and it does so inside the bridge.
+- **Two credentials, two roles.** The device credential says which machine and
+  the agent token says which agent. The agent may ask *whether* a fill is
+  allowed; only the paired device, inside the bridge, may collect the secret.
+  You granted both when you approved setup.
 - **One addition of this demo.** The hosted binding stores which secret and
   which hosts, but not the username or form selectors. `src/session.mjs` wraps
   the hosted driver and adds those from the site profile to each grant. The
@@ -390,10 +412,10 @@ Source map:
 | `src/demo.mjs` | the terminal demo |
 | `src/mcp-server.mjs` | the Claude Desktop / MCP server |
 | `src/session.mjs` | bridge + browser + agent tab, shared by both |
-| `src/setup.mjs` | the six setup steps, shared by the terminal and Claude Desktop |
-| `src/setup-page.mjs` | the local page setup uses when started from Claude Desktop |
+| `src/setup.mjs` | the key-based setup steps behind `--with-key` |
+| `src/hosted-setup.mjs` | setup through 1Claw's approval page |
 | `src/profile.mjs` | works out a login form's selectors |
-| `src/passkey.mjs` | passkey confirmation during setup |
+| `src/passkey.mjs` | passkey confirmation during key-based setup |
 | `src/browsers.mjs` | which browser to drive |
 | `src/lib.mjs` | site profiles, `.env`, prompts, API client |
 | `sites/*.json` | site profiles |
@@ -413,17 +435,16 @@ Source map:
 - **The agent can read what a signed-in user can read.** Keeping the password
   from the agent does not limit what it does with the session. Page text
   returned to Claude is website content and may contain text written by others.
-- **The human key is held by the running process.** The bridge needs it to open
-  a session and collect the secret. Run it as something you started, not as a
-  background service.
-- **Setup from Claude trusts what you check.** Claude passes the login address
-  to `inject_setup`. If it were misled into passing a look-alike address, the
-  setup page would show that address, and a password you typed would be bound
-  to it. Read the address on the setup page before typing.
-- **Setup from Claude with a passkey is the least tried path.** It uses the
-  same passkey steps as the terminal, which on macOS script your own Chrome and
-  may need macOS to let Claude control Chrome. If it fails, the page falls back
-  to the paste-a-line method.
+- **Setup trusts what you check.** Claude passes the login address to
+  `inject_setup`. If it were misled into passing a look-alike address, the
+  approval page would show that address, and a password you typed would be
+  bound to it. Likewise, anyone can ask 1Claw for a setup request, so approve
+  only one showing the code you were just given.
+- **Organisations that require approvals for new policies.** The approval page
+  cannot finish setup there; it stays waiting for sign-off. Use `--with-key`.
+- **A device credential opens sessions by itself.** Filling a password still
+  needs the agent's key and its read access. If a machine is lost, revoke its
+  device in 1Claw.
 - **Unverified combinations.** Only Google Chrome on macOS has been run end to
   end. Other Chromium browsers and Linux should work but have not been tried.
 
@@ -432,14 +453,15 @@ Source map:
 | Symptom | Likely cause and fix |
 | --- | --- |
 | Claude says no site is set up | Ask it to set one up, or run `npm run bootstrap`. If you set up with version 1.0.0, the setup is still in the project's `.env`: run `npm run bootstrap` once to move it. |
-| The setup page did not open | Claude's reply includes its `http://127.0.0.1:...` address; open that. The page stops answering 15 minutes after its last question, or 2 minutes after setup ends. |
+| The approval page did not open | Claude's reply, or the terminal, shows the link; open it. A request expires after 15 minutes: start setup again. |
+| Setup says the request was denied or expired | Nothing was set up. Start again and approve the request showing your code. |
 | `... is missing from .../setup.env. Run: npm run bootstrap` | Setup has not been run, or not finished. Run it; finished steps are skipped. |
 | `Site "x" has not been set up` | Run `npm run bootstrap -- --site x`, or ask Claude to set it up. |
-| Bootstrap: `requires re-authentication` (403) | The confirmation was refused. With a passkey or authenticator app enrolled, the account password is not accepted. Re-run and use the passkey flow, or `--totp`. |
+| `--with-key`: `requires re-authentication` (403) | The confirmation was refused. With a passkey or authenticator app enrolled, the account password is not accepted. Re-run and use the passkey flow, or `--totp`. |
 | Passkey prompt never appears | The Chrome profile holding the passkey is not the front window, or *Allow JavaScript from Apple Events* is off. Try `--passkey-manual`. |
 | Demo: `browser bridge vault call failed (4xx)` | 1Claw rejected the request. The message names the reason. A 403 on a fill usually means the page's host is not in the binding's `allowedHosts`. |
 | `request_fill -> {"status":"aborted"}` | The login page navigated between the request and the typing. Run it again. |
-| Fill reports `filled` but `signed in: no` | Wrong stored username or password (re-run bootstrap for that site), or the site wants a CAPTCHA or second factor. |
+| Fill reports `filled` but `signed in: no` | Wrong stored username or password (run setup again for that site), or the site wants a CAPTCHA or second factor. Run once with `DEMO_TRACE_DIR=/some/folder` and look at the `settle` picture to see what the site answered. |
 | Fill reports `error` | A selector in the site profile did not match. Check them against the live page, or regenerate with `npm run add-site -- <url> --force`. |
 | Claude Desktop shows no tools | Check the path in the config, that `npm install` was run, and Claude Desktop's MCP log for the server's error output. |
 
@@ -450,7 +472,7 @@ npm test
 ```
 
 runs the offline self-test: the real bootstrap, demo, cookie export, `add-site`,
-MCP server, setup page and command-line entry point against a local stand-in for the 1Claw API and a local copy of a
+MCP server, hosted setup and command-line entry point against a local stand-in for the 1Claw API and a local copy of a
 login form, in a real headless browser. It needs no account and touches neither
 real service. It proves the wiring, not that the real API or a real site agree
 with the stand-ins.

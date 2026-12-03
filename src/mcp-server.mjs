@@ -4,8 +4,8 @@
  * agent. Claude gets five tools:
  *
  *   inject_sites        which sites are set up
- *   inject_setup        set a site up. Opens a local page where the person
- *                       types the site login; Claude gets a status back.
+ *   inject_setup        set a site up. Opens 1Claw's approval page, where the
+ *                       person types the site password; Claude gets a status.
  *   inject_login        sign in to one. Returns a status; never the password.
  *   inject_open         open a page on a set-up site and read it
  *   inject_screenshot   picture of the current page
@@ -16,7 +16,6 @@
  * cookies or runs arbitrary script.
  *
  * Config (env, falling back to the setup file written by setup):
- *   ONECLAW_API_KEY   Human API key
  *   DEMO_ENV_FILE     path to the setup file, if not ~/.config/1claw-inject/setup.env
  *   DEMO_SITES_DIR    the only folder of site profiles to use, instead of the
  *                     built-in ones plus ~/.config/1claw-inject/sites
@@ -33,8 +32,7 @@ import { pickBrowser } from "./browsers.mjs";
 import { ENV_FILE, listSites, loadSite, readConfig, readEnvFile, siteValue, writeEnvFile } from "./lib.mjs";
 import { buildProfile, profileNameFor, saveProfile } from "./profile.mjs";
 import { checkSignedIn, missingSetup, openSession } from "./session.mjs";
-import { startSetupPage } from "./setup-page.mjs";
-import { runSetup, setupHint } from "./setup.mjs";
+import { applyHostedResult, awaitHostedSetup, openInBrowser, requestHostedSetup } from "./hosted-setup.mjs";
 
 // Empty env values (an unfilled optional setting) must not mask the setup file.
 // Nor may a placeholder the host left unsubstituted for an optional setting.
@@ -46,7 +44,7 @@ const HOW_TO_SET_UP = "Call inject_setup with the site's login page URL to set o
 /** Site profiles that have been set up. Others exist but cannot sign in yet. */
 const readySites = (cfg) =>
   listSites().map((name) => { try { return loadSite(name); } catch { return null; } })
-    .filter((site) => site && siteValue(cfg, site.name, "BINDING_ID") && siteValue(cfg, site.name, "USERNAME"));
+    .filter((site) => site && siteValue(cfg, site.name, "BINDING_ID"));
 
 let starting; // one browser session, started on first use
 function session() {
@@ -54,11 +52,10 @@ function session() {
     const cfg = config();
     const sites = readySites(cfg);
     if (sites.length === 0) throw new Error(`No site has been set up yet (looked in ${ENV_FILE}). ${HOW_TO_SET_UP}`);
-    const missing = missingSetup(cfg, sites);
+    const missing = missingSetup(cfg, sites, { needUsername: false });
     if (missing) throw new Error(missing.replace(/ Run: npm run bootstrap.*$/, " Call inject_setup to finish setting up."));
-    if (!cfg.ONECLAW_API_KEY) throw new Error("ONECLAW_API_KEY is not set (the 1Claw Human API key).");
     const browser = pickBrowser({ name: cfg.DEMO_BROWSER });
-    return openSession({ cfg, humanKey: cfg.ONECLAW_API_KEY, browserPath: browser.path, headless: cfg.DEMO_HEADLESS === "1", sites });
+    return openSession({ cfg, browserPath: browser.path, headless: cfg.DEMO_HEADLESS === "1", sites });
   })();
   starting.catch(() => { starting = undefined; }); // a failed start may be retried
   return starting;
@@ -70,7 +67,7 @@ async function resetSession() {
   await s?.close().catch(() => {});
 }
 
-/** Setup runs started from here, by site name: { status: "running" | "done" | "failed", page, message }. */
+/** Setup runs started from here, by site name: { status: "running" | "done" | "failed", code, approve_url, message }. */
 const setups = new Map();
 
 const text = (obj) => ({ content: [{ type: "text", text: typeof obj === "string" ? obj : JSON.stringify(obj, null, 2) }] });
@@ -90,7 +87,7 @@ async function describe(page, status) {
   return { http_status: status, url: page.url(), ...seen };
 }
 
-const server = new McpServer({ name: "1claw-inject", version: "1.1.0" });
+const server = new McpServer({ name: "1claw-inject", version: "1.2.0" });
 
 server.registerTool(
   "inject_sites",
@@ -104,9 +101,12 @@ server.registerTool(
     const cfg = config();
     const ready = readySites(cfg);
     const waiting = listSites().filter((name) => !ready.some((site) => site.name === name));
-    const progress = [...setups].filter(([, run]) => run.status !== "done").map(([site, run]) => ({ site, status: run.status === "running" ? "waiting_for_you" : run.status, message: run.message || undefined, page: run.status === "running" ? run.page : undefined }));
+    const progress = [...setups].filter(([, run]) => run.status !== "done").map(([site, run]) => ({ site, status: run.status === "running" ? "waiting_for_you" : run.status, message: run.message || undefined, ...(run.status === "running" ? { code: run.code, approve_url: run.approve_url } : {}) }));
     return text({
-      sites: ready.map((site) => ({ site: site.name, origin: site.origin, username: siteValue(cfg, site.name, "USERNAME") })),
+      sites: ready.map((site) => {
+        const username = siteValue(cfg, site.name, "USERNAME");
+        return { site: site.name, origin: site.origin, ...(username ? { username } : { warning: "The username for this site is not known here, so only the password will be typed. Call inject_setup again with the username." }) };
+      }),
       ...(waiting.length ? { profiles_not_set_up: waiting } : {}),
       ...(progress.length ? { setup_in_progress: progress } : {}),
       ...(ready.length === 0 ? { next: `No site is set up yet (looked in ${ENV_FILE}). ${HOW_TO_SET_UP}` } : {}),
@@ -119,17 +119,17 @@ server.registerTool(
   {
     title: "Set up a site",
     description:
-      "Set up sign-in for a site, or update its stored password. Opens a page in the user's own browser where they type the site's username and password and confirm the change with 1Claw; you never see what they type. Returns straight away: tell the user to finish on that page, then call inject_sites to check. Never ask the user for a password in chat, and never accept one. Only set up a site the user asked for, with the login page URL they gave or confirmed.",
+      "Set up sign-in for a site, or update its stored password. Opens 1Claw's own approval page in the user's browser, where they sign in to 1Claw, type the site's password and approve; you never see what they type. Returns straight away with a short code: tell the user the code, ask them to check the page shows the same one, then call inject_sites to see whether they have finished. Never ask the user for a password in chat, and never accept one. Only set up a site the user asked for, with the login page URL they gave or confirmed.",
     inputSchema: {
       login_url: z.string().optional().describe('The site\'s login page, such as "https://example.com/login". Needed for a site with no profile yet.'),
       site: z.string().optional().describe("A site name. Alone, it names an existing profile (see inject_sites). With login_url, it is the name to give the new site."),
+      username: z.string().optional().describe("The user's username or email on that site, if they told you. Not a secret. They can also type it on the approval page."),
     },
-    // Creates vault entries and a device pairing, each confirmed by the user; deletes nothing.
+    // Asks 1Claw to store a password and pair this machine, which the user must approve; deletes nothing.
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   },
-  guard(async ({ site: wanted, login_url: loginUrl }) => {
+  guard(async ({ site: wanted, login_url: loginUrl, username }) => {
     const cfg = config();
-    if (!cfg.ONECLAW_API_KEY) throw new Error("ONECLAW_API_KEY is not set (the 1Claw Human API key). Add it in the extension's settings.");
     const active = [...setups].find(([, run]) => run.status === "running");
     let name = wanted, created = false;
     if (loginUrl) {
@@ -148,35 +148,38 @@ server.registerTool(
       }
     }
     if (!name) throw new Error(`Say which site: pass login_url (its login page) for a new site, or site for an existing profile (${listSites().join(", ") || "none yet"}).`);
+    const waiting = (run) => ({
+      status: "waiting_for_you",
+      site: name,
+      code: run.code,
+      approve_url: run.approve_url,
+      message: `1Claw's approval page has opened in the user's browser (if it did not, give them the link). Tell them the code is ${run.code} and to check the page shows the same code before approving. They type the site password there, not here. When they say they are done, call inject_sites to check.`,
+    });
     if (active) {
       const [busy, run] = active;
-      if (busy !== name) throw new Error(`Setup for "${busy}" is still waiting for the user at ${run.page}. Finish that one first.`);
-      return text({ status: "waiting_for_you", site: name, page: run.page, message: "Setup is already open in the user's browser, waiting for them." });
+      if (busy !== name) throw new Error(`Setup for "${busy}" is still waiting for the user to approve (code ${run.code}). Finish that one first.`);
+      return text(waiting(run));
     }
     const site = loadSite(name);
-    const page = await startSetupPage({ site });
-    const run = { status: "running", page: page.url, message: "" };
-    setups.set(name, run);
+    const apiUrl = cfg.ONECLAW_API_URL || "https://api.1claw.co";
     const state = readEnvFile();
-    runSetup({ site, state, save: () => writeEnvFile(state), apiUrl: cfg.ONECLAW_API_URL || "https://api.1claw.co", key: cfg.ONECLAW_API_KEY, ui: page.ui })
-      .then(async () => {
+    const save = () => writeEnvFile(state);
+    const request = await requestHostedSetup({ apiUrl, site, state, save, username, clientName: "1Claw Inject for Claude Desktop" });
+    const run = { status: "running", code: request.user_code, approve_url: request.approve_url, message: "" };
+    setups.set(name, run);
+    openInBrowser(request.approve_url);
+    awaitHostedSetup({ apiUrl, created: request })
+      .then(async (res) => {
+        applyHostedResult({ state, site, apiUrl, res, username });
+        save();
         await resetSession();
         run.status = "done";
-        page.done(`Done. ${site.name} is set up. You can close this tab and go back to Claude.`);
       })
       .catch((err) => {
         run.status = "failed";
-        run.message = [err instanceof Error ? err.message : String(err), setupHint(err)].filter(Boolean).join(" ");
-        page.fail(run.message);
+        run.message = err instanceof Error ? err.message : String(err);
       });
-    return text({
-      status: "waiting_for_you",
-      site: name,
-      login_page: site.loginUrl,
-      profile_created: created,
-      page: page.url,
-      message: "A setup page has opened in the user's browser (if it did not, give them the page link). They type the site login there and confirm with 1Claw. When they say they are done, call inject_sites to check. Do not ask for the password in chat.",
-    });
+    return text({ ...waiting(run), login_page: site.loginUrl, profile_created: created });
   }),
 );
 
