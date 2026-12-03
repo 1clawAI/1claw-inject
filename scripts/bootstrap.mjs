@@ -32,6 +32,7 @@
 import { existsSync } from "node:fs";
 import { ENV_FILE, PROJECT_ENV, ask, loadSite, need, readEnvFile, readProjectEnv, siteNameFrom, siteValue, writeEnvFile } from "../src/lib.mjs";
 import { applyHostedResult, awaitHostedSetup, openInBrowser, requestHostedSetup } from "../src/hosted-setup.mjs";
+import { removeBinding } from "../src/bindings.mjs";
 import { runSetup, setupHint } from "../src/setup.mjs";
 
 const withKey = ["--with-key", "--totp", "--passkey-manual", "--passkey-window", "--password"].some((f) => process.argv.includes(f));
@@ -86,8 +87,11 @@ async function hosted() {
   console.log("\n  Sign in to 1Claw there, check the page shows the same code, type the site\n  password and approve. Waiting for you...\n");
   openInBrowser(request.approve_url);
   const res = await awaitHostedSetup({ apiUrl, created: request });
+  const previous = siteValue(state, site.name, "BINDING_ID");
   applyHostedResult({ state, site, apiUrl, res, username });
   save();
+  // Setting a site up again makes a new binding; drop the one it replaces.
+  if (previous && previous !== res.binding.id) await removeBinding(state, previous).catch(() => {});
   console.log(`  Approved. Binding ${res.binding.id}`);
 }
 

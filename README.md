@@ -31,7 +31,7 @@ sites ship with it: you add your own, as many as you like, by giving Claude a
 login page address. Each gets its own password in your vault; they all share
 one pairing of your machine.
 
-> A [1Claw](https://1claw.co) project, built on `@1claw/browser-bridge` 0.2.0.
+> A [1Claw](https://1claw.co) project, built on `@1claw/browser-bridge` 0.3.0.
 
 ## Contents
 
@@ -217,9 +217,9 @@ The MCP server gives Claude six tools:
 
 | Tool | What Claude supplies | What Claude gets back |
 | --- | --- | --- |
-| `inject_sites` | nothing | the sites that are set up, and any setup in progress |
+| `inject_sites` | nothing | the sites 1Claw lets this machine sign in to, and any setup in progress |
 | `inject_setup` | a login page URL or the name of an existing profile, and optionally your username | a status, a short code and the link to 1Claw's approval page |
-| `inject_remove` | a site name | confirmation that the site is forgotten on this machine |
+| `inject_remove` | a site name | confirmation that the site is removed from 1Claw and forgotten here |
 | `inject_login` | a site name | whether the browser is now signed in |
 | `inject_open` | a URL on a set-up site | the page's title, text and links |
 | `inject_screenshot` | nothing | a picture of the current page |
@@ -310,9 +310,19 @@ this README run.
 
 ## Your sites
 
-Each site is a small profile (where its login form is) plus an entry in the
-setup file (which 1Claw binding and username go with it). You can have as many
-as you like.
+A site is a *binding* held by 1Claw: the login page, the hosts the password may
+be typed into, your username, where the form fields are, and which vault secret
+is the password. The list of sites comes from 1Claw each time, so:
+
+- a site set up once works on every machine you have paired, with nothing to
+  copy across;
+- a site you add in the 1Claw dashboard shows up here, if this machine's agent
+  has been given access to its password;
+- you can have as many as you like.
+
+Sites found in 1Claw that were not set up on this machine are marked
+`set_up_elsewhere` in the list. If two bindings have the same name, the second
+is listed as `<name>-2`.
 
 **From Claude Desktop**, just ask:
 
@@ -320,16 +330,19 @@ as you like.
   from the address (`example`); say *"call it work-mail"* to choose one.
 - *"What sites are set up?"* lists them with their usernames.
 - *"Set up example again"* stores a new password or username for it.
-- *"Remove example"* forgets it on this machine.
+- *"Remove example"* removes it from 1Claw and from this machine.
 
 Two accounts on the same site are two sites with different names, such as
 `shop-personal` and `shop-work`. They share the browser's cookies for that
 site, so signing in to one while the other is signed in may not switch
 accounts.
 
-Removing a site deletes its profile and its entry in the setup file. The
-password and the binding stay in 1Claw until you delete them in your 1Claw
-dashboard; this project holds no credential that could delete them for you.
+Removing a site deletes its binding in 1Claw, so no machine can sign in to it
+any more, and forgets it here. 1Claw only allows this for a site this machine's
+agent can read, and only from a paired machine. The stored password stays in
+your vault until you delete it in the 1Claw dashboard.
+
+Setting a site up again makes a new binding and removes the one it replaces.
 
 **From a terminal:**
 
@@ -341,8 +354,9 @@ This opens the login page (nothing is typed or submitted), finds the username
 field, password field and submit button, and writes
 `~/.config/1claw-inject/sites/<name>.json`. It loads the page twice and ignores
 any id or name that changed, so sites that randomise their field names still
-work. Profiles there are picked up by the demo and the Claude Desktop extension
-alike.
+work. The profile is what setup sends to 1Claw. Once the site is set up, the
+profile is only needed for the optional fields under
+[Tuning a profile](#tuning-a-profile).
 
 Then:
 
@@ -416,6 +430,7 @@ debugging pipe, which they do not have.
 | 1Claw account password, passkey | never stored | no |
 | Human API key | not used, except by `--with-key` setup: then wherever you put it (the prompt, your environment or `.env`) | no |
 | Device credential (`bb_`), agent key (`ocv_`), ids, site username | `~/.config/1claw-inject/setup.env`, owner-only | no (outside the project) |
+| The list of sites: login page, hosts, username, selectors | 1Claw (the binding) | no |
 | Session cookies | `cookies/<site>.json`, only with `--save-cookies` | no (git-ignored) |
 | Screenshots of signed-in pages | `screenshots/` | no (git-ignored) |
 | Site profiles (URLs and selectors) | `~/.config/1claw-inject/sites/*.json` | no (outside the project) |
@@ -437,10 +452,10 @@ files, and `.claude/settings.json` stops Claude Code from reading them.
   the agent token says which agent. The agent may ask *whether* a fill is
   allowed; only the paired device, inside the bridge, may collect the secret.
   You granted both when you approved setup.
-- **One addition of this project.** The hosted binding stores which secret and
-  which hosts, but not the username or form selectors. `src/session.mjs` wraps
-  the hosted driver and adds those from the site profile to each grant. The
-  vault still decides whether a fill happens.
+- **One addition of this project.** The bridge takes the username and form
+  selectors from the binding. A binding made by the older `--with-key` setup has
+  none, so `src/session.mjs` wraps the hosted driver and fills only those gaps
+  from the local profile. The vault still decides whether a fill happens.
 
 Source map:
 
@@ -455,6 +470,7 @@ Source map:
 | `src/session.mjs` | bridge + browser + agent tab, shared by both |
 | `src/setup.mjs` | the key-based setup steps behind `--with-key` |
 | `src/hosted-setup.mjs` | setup through 1Claw's approval page |
+| `src/bindings.mjs` | the list of sites, read from 1Claw, and removing one |
 | `src/profile.mjs` | works out a login form's selectors |
 | `src/passkey.mjs` | passkey confirmation during key-based setup |
 | `src/browsers.mjs` | which browser to drive |
@@ -488,6 +504,13 @@ Source map:
 - **One browser for every site.** All your sites are signed in to in the same
   browser window, and Claude can open pages on any of them once they are set
   up. Set up only sites you are content for Claude to browse as you.
+- **Sites follow the agent's access.** Any binding this machine's agent can
+  read is a site Claude can sign in to, including ones set up on another
+  machine or in the dashboard. Giving that agent access to another password in
+  1Claw adds a site here.
+- **Removal is for every machine.** Asking Claude to remove a site removes the
+  binding in 1Claw, not just a local entry. The extension marks that tool as
+  destructive so Claude Desktop asks first.
 - **Unverified combinations.** Only Google Chrome on macOS has been run end to
   end. Other Chromium browsers and Linux should work but have not been tried.
 
