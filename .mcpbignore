@@ -9,3 +9,9 @@ debug/
 *.mcpb
 .git/
 .claude/
+.github/
+server.json
+test/
+plugin/
+.claude-plugin/
+docs/

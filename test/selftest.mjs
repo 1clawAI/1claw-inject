@@ -61,6 +61,9 @@ const site = await listen(async (req, res) => {
   html(authed ? `<a href="/logout">Cerrar sesión</a>` : `<a href="/login">Ingresar</a>`);
 });
 
+/** Readable by the owner alone. Windows has no mode bits: the user's profile folder is what keeps it private there. */
+const ownerOnly = (file) => process.platform === "win32" || (statSync(file).mode & 0o077) === 0;
+
 // ---- stand-in 1Claw API ----
 const db = { vaults: [], secrets: new Map(), agent: null, agentJwt: null, bb: null, binding: null, session: null, grant: null, requests: new Map(), devices: new Set(), bindings: new Map(), agents: new Map(), jwts: new Map() };
 /** Record a binding and who may read it. `db.binding` stays the newest one. */
@@ -210,7 +213,7 @@ const envText = (() => { try { return readFileSync(envFile, "utf8"); } catch { r
 check("bootstrap exits 0", boot.code === 0);
 check("password reached the vault", [...db.secrets.values()].includes(SITE_PW));
 check(".env has device + binding", /ONECLAW_BRIDGE_CREDENTIAL=bb_/.test(envText) && /SITE_FIXTURE_BINDING_ID=/.test(envText));
-check(".env is owner-only", envText !== "" && (statSync(envFile).mode & 0o077) === 0);
+check(".env is owner-only", envText !== "" && ownerOnly(envFile));
 check("site password not in .env or output", !envText.includes(SITE_PW) && !boot.out.includes(SITE_PW));
 check("human key + account password not in .env", !envText.includes(HUMAN_KEY) && !envText.includes(ACCOUNT_PW));
 
@@ -230,7 +233,7 @@ check("members-only page shows the account after login", /3\. agent asks[\s\S]*-
 check("agent browses after login", /4\. agent browses[\s\S]*member home[\s\S]*member directory\s+HTTP 200/.test(demo.out));
 check("password not in demo output", !demo.out.includes(SITE_PW));
 const show = await run("scripts/show-logged-in.mjs", {}, ["--check"]);
-check("saved cookies are owner-only and open a signed-in browser", (statSync(cookiesFile).mode & 0o077) === 0 && show.code === 0 && show.out.includes("signed in: yes"));
+check("saved cookies are owner-only and open a signed-in browser", ownerOnly(cookiesFile) && show.code === 0 && show.out.includes("signed in: yes"));
 
 // ---- the MCP server, driven by a real MCP client over stdio ----
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -354,7 +357,7 @@ try {
   check("sites follow the binding: another paired machine lists them from 1Claw and signs in", ["viaclaude", "many-a", "many-b"].every((n) => elsewhere.sites?.some((x) => x.site === n && x.set_up_elsewhere === true && x.username === EMAIL)) && /\\"signed_in\\": true/.test(JSON.stringify(elsewhereLogin)));
   check("sites: with 1Claw unreachable, this machine's own sites are listed with a warning", /Could not list sites from 1Claw/.test(offline.warning ?? "") && offline.sites?.some((x) => x.site === "viaclaude"));
   check("remove tool: the binding is removed from 1Claw with both credentials, and the site is forgotten here", removed.isError !== true && (db.removed ?? 0) === removedBefore + 1 && !db.bindings.has(goneId) && /still in the user's 1Claw vault/.test(removed.content[0].text) && !afterRemove.sites?.some((x) => x.site === "viaclaude") && afterRemove.sites?.some((x) => x.site === "many-b") && gone.isError === true && !/SITE_VIACLAUDE_/.test(env2));
-  check("setup tool: the site password is in no tool result or the setup file", !setupOut.includes(SITE_PW) && !env2.includes(SITE_PW) && /ONECLAW_BRIDGE_CREDENTIAL=bb_/.test(env2) && (statSync(envFile2).mode & 0o077) === 0);
+  check("setup tool: the site password is in no tool result or the setup file", !setupOut.includes(SITE_PW) && !env2.includes(SITE_PW) && /ONECLAW_BRIDGE_CREDENTIAL=bb_/.test(env2) && ownerOnly(envFile2));
 } catch (err) {
   check(`setup from the MCP server runs (${err.message})`, false);
 }
@@ -377,6 +380,17 @@ try {
   const mix = await mixing;
   const env1 = (() => { try { return readFileSync(envFile, "utf8"); } catch { return ""; } })();
   check("hosted setup on a key-based machine reuses the device but not the old agent", mix.code === 0 && mixed?.reused === true && !mixed.agent_id && env1.includes(`ONECLAW_AGENT_ID=${db.agent.id}`) && /ONECLAW_AGENT_VAULT_ID=/.test(env1));
+}
+
+// ---- every place that states the version agrees, or a release ships mismatched ----
+{
+  const read = (f) => JSON.parse(readFileSync(join(ROOT, f), "utf8"));
+  const [pkg, manifest, registry] = [read("package.json"), read("manifest.json"), read("server.json")];
+  const inServer = /new McpServer\(\{ name: "1claw-inject", version: "([^"]+)"/.exec(readFileSync(join(ROOT, "src/mcp-server.mjs"), "utf8"))?.[1];
+  check("release: package, bundle manifest, registry entry, plugin and server agree on the version and name",
+    [manifest.version, registry.version, registry.packages[0].version, inServer, read("plugin/.claude-plugin/plugin.json").version].every((v) => v === pkg.version) && registry.packages[0].identifier === pkg.name && registry.name === pkg.mcpName
+    // The plugin starts the server from npm, pinned to this exact version.
+    && read("plugin/.mcp.json").mcpServers["1claw-inject"].args.join(" ") === `-y ${pkg.name}@${pkg.version} mcp`);
 }
 
 // ---- with one site there is no need to name it; with several, the choice is asked for ----

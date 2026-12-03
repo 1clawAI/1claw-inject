@@ -55,7 +55,7 @@ one pairing of your machine.
 - A Chromium-family browser (Chrome, Brave, Edge, Chromium, Vivaldi, Opera)
 - A 1Claw account (a Human API key only for the older `--with-key` setup)
 - An account on the site you want to sign in to
-- macOS or Linux
+- macOS, Linux or Windows
 
 ## Quick start
 
@@ -91,7 +91,30 @@ npx github:1clawAI/1claw-inject setup https://example.com/login
 npx github:1clawAI/1claw-inject demo --site example
 ```
 
-All three write to the same place, so a site set up one way works in the others.
+**In Claude Code or Cowork, as a plugin:**
+
+```
+/plugin install 1claw-inject --marketplace 1clawAI/1claw-inject
+```
+
+The plugin (in [`plugin/`](plugin)) starts the same server from npm and adds a
+skill that tells Claude how to use it. A local server runs in Claude Code and
+in Cowork sessions on your own computer, not in ordinary chat; for Claude
+Desktop chat, use the `.mcpb` file above.
+
+**In any other MCP client** (Cursor, Windsurf, VS Code and others), add a
+stdio server:
+
+```json
+{
+  "mcpServers": {
+    "1claw-inject": { "command": "npx", "args": ["-y", "@1claw/inject", "mcp"] }
+  }
+}
+```
+
+All of these write to the same place, so a site set up one way works in the
+others.
 
 ## Setup in detail
 
@@ -511,8 +534,13 @@ Source map:
 - **Removal is for every machine.** Asking Claude to remove a site removes the
   binding in 1Claw, not just a local entry. The extension marks that tool as
   destructive so Claude Desktop asks first.
-- **Unverified combinations.** Only Google Chrome on macOS has been run end to
-  end. Other Chromium browsers and Linux should work but have not been tried.
+- **What has been run where.** The self-test runs on macOS, Linux and Windows
+  with Google Chrome on every change. Against the real 1Claw service, only
+  Chrome on macOS has been run by hand. Other Chromium browsers should work but
+  have not been tried.
+- **Windows.** The setup file cannot be given owner-only permissions there; it
+  relies on your user folder being private to your account. The `--with-key`
+  setup's passkey step is macOS-only.
 
 ## Troubleshooting
 

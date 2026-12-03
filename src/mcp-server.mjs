@@ -83,7 +83,7 @@ async function describe(page, status) {
   return { http_status: status, url: page.url(), ...seen };
 }
 
-const server = new McpServer({ name: "1claw-inject", version: "1.4.0" });
+const server = new McpServer({ name: "1claw-inject", version: "1.4.1" });
 
 server.registerTool(
   "inject_sites",

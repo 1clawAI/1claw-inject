@@ -8,17 +8,26 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const mac = (app, bin = app) => [`/Applications/${app}.app/Contents/MacOS/${bin}`, join(homedir(), `Applications/${app}.app/Contents/MacOS/${bin}`)];
+/**
+ * Windows installs go under Program Files (either one) or the user's own
+ * AppData. The usual locations are tried as well as the environment's, because
+ * an app that starts this as a child process may not pass those variables on.
+ */
+const win = (rel) => [...new Set([
+  process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA,
+  "C:\\Program Files", "C:\\Program Files (x86)", join(homedir(), "AppData", "Local"),
+].filter(Boolean))].map((base) => join(base, rel));
 
 /** name -> where it usually lives. First existing path wins. */
 const KNOWN = {
-  chrome: { label: "Google Chrome", darwin: mac("Google Chrome"), linux: ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"] },
-  "chrome-canary": { label: "Chrome Canary", darwin: mac("Google Chrome Canary"), linux: ["/usr/bin/google-chrome-unstable"] },
-  "chrome-beta": { label: "Chrome Beta", darwin: mac("Google Chrome Beta"), linux: ["/usr/bin/google-chrome-beta"] },
-  chromium: { label: "Chromium", darwin: mac("Chromium"), linux: ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"] },
-  brave: { label: "Brave", darwin: mac("Brave Browser"), linux: ["/usr/bin/brave-browser", "/usr/bin/brave"] },
-  edge: { label: "Microsoft Edge", darwin: mac("Microsoft Edge"), linux: ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"] },
-  vivaldi: { label: "Vivaldi", darwin: mac("Vivaldi"), linux: ["/usr/bin/vivaldi", "/usr/bin/vivaldi-stable"] },
-  opera: { label: "Opera", darwin: mac("Opera"), linux: ["/usr/bin/opera"] },
+  chrome: { label: "Google Chrome", darwin: mac("Google Chrome"), linux: ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"], win32: win("Google\\Chrome\\Application\\chrome.exe") },
+  "chrome-canary": { label: "Chrome Canary", darwin: mac("Google Chrome Canary"), linux: ["/usr/bin/google-chrome-unstable"], win32: win("Google\\Chrome SxS\\Application\\chrome.exe") },
+  "chrome-beta": { label: "Chrome Beta", darwin: mac("Google Chrome Beta"), linux: ["/usr/bin/google-chrome-beta"], win32: win("Google\\Chrome Beta\\Application\\chrome.exe") },
+  chromium: { label: "Chromium", darwin: mac("Chromium"), linux: ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"], win32: win("Chromium\\Application\\chrome.exe") },
+  brave: { label: "Brave", darwin: mac("Brave Browser"), linux: ["/usr/bin/brave-browser", "/usr/bin/brave"], win32: win("BraveSoftware\\Brave-Browser\\Application\\brave.exe") },
+  edge: { label: "Microsoft Edge", darwin: mac("Microsoft Edge"), linux: ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"], win32: win("Microsoft\\Edge\\Application\\msedge.exe") },
+  vivaldi: { label: "Vivaldi", darwin: mac("Vivaldi"), linux: ["/usr/bin/vivaldi", "/usr/bin/vivaldi-stable"], win32: win("Vivaldi\\Application\\vivaldi.exe") },
+  opera: { label: "Opera", darwin: mac("Opera"), linux: ["/usr/bin/opera"], win32: win("Programs\\Opera\\opera.exe") },
 };
 const UNSUPPORTED = { firefox: "Firefox", safari: "Safari", webkit: "WebKit" };
 

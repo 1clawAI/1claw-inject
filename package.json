@@ -1,6 +1,7 @@
 {
-  "name": "1claw-inject",
-  "version": "1.4.0",
+  "name": "@1claw/inject",
+  "version": "1.4.1",
+  "mcpName": "io.github.1clawAI/1claw-inject",
   "type": "module",
   "bin": {
     "1claw-inject": "bin/cli.mjs"
@@ -42,11 +43,18 @@
   "homepage": "https://github.com/1clawAI/1claw-inject#readme",
   "bugs": "https://github.com/1clawAI/1claw-inject/issues",
   "keywords": [
-    "1claw",
     "mcp",
+    "mcp-server",
     "claude",
-    "browser",
+    "claude-desktop",
+    "1claw",
+    "browser-bridge",
+    "passwords",
     "login",
-    "credentials"
-  ]
+    "agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }
