@@ -16,9 +16,8 @@
  *                     [--chrome /path/to/binary] [--headless] [--close]
  *                     [--save-cookies] [--list-browsers]
  *
- * Needs .env from `npm run bootstrap`, plus ONECLAW_API_KEY (env, .env or
- * prompt): opening a bridge session and collecting a secret are things a
- * person authorises, so the bridge process holds the human credential.
+ * Needs the setup file written by `npm run bootstrap`. No Human API key: the
+ * paired device credential opens the bridge session.
  */
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -53,10 +52,9 @@ const shot = async (page, name) => {
 };
 
 const browserChoice = browserFromArgs(argv);
-const humanKey = await need("ONECLAW_API_KEY", "1Claw Human API key (1ck_...): ", { hidden: true }, cfg);
 
 // Starts the bridge (which launches the browser) and connects the agent tab.
-const session = await openSession({ cfg, humanKey, browserPath: browserChoice.path, headless: flag("headless"), sites: [site] });
+const session = await openSession({ cfg, browserPath: browserChoice.path, headless: flag("headless"), sites: [site] });
 const { page } = session;
 const checkPath = new URL(site.signedInUrl || site.loginUrl).pathname;
 const checkName = site.signedInUrl ? "the members-only page" : "the login page";

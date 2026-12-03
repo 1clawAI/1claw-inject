@@ -61,7 +61,21 @@ const site = await listen(async (req, res) => {
 });
 
 // ---- stand-in 1Claw API ----
-const db = { vaults: [], secrets: new Map(), agent: null, agentJwt: null, bb: null, binding: null, session: null, grant: null };
+const db = { vaults: [], secrets: new Map(), agent: null, agentJwt: null, bb: null, binding: null, session: null, grant: null, requests: new Map(), devices: new Set() };
+/** What the person does on 1Claw's approval page: type the login and approve (or deny). */
+const decide = (label, decision) => {
+  const r = [...db.requests.values()].find((x) => x.site.label === label && x.status === "pending");
+  if (r) Object.assign(r, decision);
+  return !!r;
+};
+const pendingFor = async (label) => {
+  for (let i = 0; i < 100; i++) {
+    const r = [...db.requests.values()].find((x) => x.site.label === label && x.status === "pending");
+    if (r) return r;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  return null;
+};
 const seen = [];
 const api = await listen(async (req, res) => {
   const body = await readBody(req);
@@ -89,7 +103,7 @@ const api = await listen(async (req, res) => {
   if (route === "POST /v1/browser/devices") {
     if (!human || !stepUp) return deny(403, "requires re-authentication. Use purpose 'browser.device.pair'");
     if (!req.headers["x-1claw-bridge-version"] || !json.public_key_pin) return deny(400, "bridge version and pin required");
-    db.bb = "bb_" + randomBytes(16).toString("base64url");
+    db.bb = "bb_" + randomBytes(16).toString("base64url"); db.devices.add(db.bb);
     return send(201, { device_id: randomUUID(), label: json.label, credential: db.bb });
   }
   if (route === "POST /v1/browser/credentials") {
@@ -97,9 +111,36 @@ const api = await listen(async (req, res) => {
     db.binding = { id: randomUUID(), ...json };
     return send(201, db.binding);
   }
-  const device = req.headers["x-1claw-bridge-credential"] === db.bb;
+  // ---- hosted setup: no bearer on either route ----
+  if (route === "POST /v1/browser/setup-requests") {
+    if (bearer) return deny(400, "the test expects no bearer here");
+    const reuse = req.headers["x-1claw-bridge-credential"];
+    if (reuse ? !db.devices.has(reuse) : !json.device?.label || !json.device?.public_key_pin) return deny(400, "device is missing");
+    if (!json.site?.label || !json.site.login_url || !json.site.allowed_hosts?.length) return deny(400, "site would not be accepted as a binding");
+    if (json.agent_id && json.agent_id !== db.agent?.id) return deny(400, "unknown agent");
+    const r = { id: randomUUID(), secret: "bsp_" + randomBytes(8).toString("hex"), status: "pending", reused: !!reuse, ...json };
+    db.requests.set(r.id, r);
+    return send(201, { request_id: r.id, user_code: "ABCD-1234", approve_url: `${api.url}/browser-setup/${r.id}`, poll_secret: r.secret, interval: 0.2, expires_in: 60 });
+  }
+  if ((m = /^POST \/v1\/browser\/setup-requests\/([^/]+)\/poll$/.exec(route))) {
+    const r = db.requests.get(m[1]);
+    if (!r || json.poll_secret !== r.secret) return deny(404, "not found");
+    if (r.status !== "approved") return send(200, { status: r.status, interval: 0.2 });
+    r.status = "delivered";
+    const vault = db.vaults.find((v) => v.name === "browser-logins") ?? (db.vaults.push({ id: randomUUID(), name: "browser-logins" }), db.vaults.at(-1));
+    const secretPath = `browser/${r.site.allowed_hosts[0]}`;
+    db.secrets.set(`${vault.id}:${secretPath}`, r.password);
+    db.binding = { id: randomUUID(), label: r.site.label, vault_id: vault.id, secret_path: secretPath, login_url: r.site.login_url, allowed_hosts: r.site.allowed_hosts, username: r.username ?? r.site.username, selectors: r.site.selectors };
+    const out = { status: "approved", api_url: api.url, vault_id: vault.id, secret_path: secretPath, binding: db.binding, device_id: randomUUID(), bridge_credential: null, agent_api_key: null };
+    if (!r.reused) { db.bb = "bb_" + randomBytes(16).toString("base64url"); db.devices.add(db.bb); out.bridge_credential = db.bb; }
+    if (!r.agent_id) { db.agent = { id: randomUUID(), key: "ocv_" + randomBytes(8).toString("hex") }; out.agent_api_key = db.agent.key; }
+    out.agent_id = db.agent.id;
+    return send(200, out);
+  }
+  const device = db.devices.has(req.headers["x-1claw-bridge-credential"]);
   if ((m = /^POST \/v1\/agents\/([^/]+)\/browser\/sessions$/.exec(route))) {
-    if (!human || !device || m[1] !== db.agent.id) return deny(403, "session refused");
+    if (!device || (bearer && !human) || m[1] !== db.agent.id) return deny(401, "session refused");
+    if (bearer) db.sentHumanKey = true;
     db.session = { id: randomUUID(), token: "bs_" + randomBytes(8).toString("hex") };
     return send(200, { session_id: db.session.id, session_token: db.session.token, expires_at: new Date(Date.now() + 288e5).toISOString() });
   }
@@ -112,7 +153,8 @@ const api = await listen(async (req, res) => {
     return send(200, { kind: "grant", grant_id: db.grant, binding_id: db.binding.id, login_url: db.binding.login_url, expires_at: new Date(Date.now() + 6e4).toISOString() });
   }
   if (/^POST \/v1\/agents\/[^/]+\/browser\/fills\/consume$/.test(route)) {
-    if (!human || !inSession || json.grant_id !== db.grant) return deny(403, "consume refused");
+    if (!inSession || (bearer && !human) || json.grant_id !== db.grant) return deny(403, "consume refused");
+    if (bearer) db.sentHumanKey = true;
     db.grant = null;
     res.writeHead(200, { "content-type": "application/octet-stream" });
     return res.end(Buffer.from(db.secrets.get(`${db.binding.vault_id}:${db.binding.secret_path}`)));
@@ -148,7 +190,8 @@ check("add-site finds the form, ignoring the randomised field id",
   add.code === 0 && profile.usernameSelector === '#user_form_login input[type="email"]' && profile.passwordSelector === "#user_form_login #password" && profile.submitSelector === "#user_form_login #submit");
 writeFileSync(profileFile, JSON.stringify({ ...profile, signedInUrl: `${site.url}/members/settings/general`, profileLinkSelector: 'a[href*="/profile/"]', tour: [["member home", "/members/home"], ["member directory", "/members"]] }));
 
-const boot = await run("scripts/bootstrap.mjs", { FIXTURE_EMAIL: EMAIL, FIXTURE_PASSWORD: SITE_PW, ONECLAW_ACCOUNT_PASSWORD: ACCOUNT_PW });
+// The older, key-based setup, run from the terminal.
+const boot = await run("scripts/bootstrap.mjs", { FIXTURE_EMAIL: EMAIL, FIXTURE_PASSWORD: SITE_PW, ONECLAW_ACCOUNT_PASSWORD: ACCOUNT_PW }, ["--with-key"]);
 const envText = (() => { try { return readFileSync(envFile, "utf8"); } catch { return ""; } })();
 check("bootstrap exits 0", boot.code === 0);
 check("password reached the vault", [...db.secrets.values()].includes(SITE_PW));
@@ -158,7 +201,7 @@ check("site password not in .env or output", !envText.includes(SITE_PW) && !boot
 check("human key + account password not in .env", !envText.includes(HUMAN_KEY) && !envText.includes(ACCOUNT_PW));
 
 const callsBefore = seen.length;
-const again = await run("scripts/bootstrap.mjs", { FIXTURE_EMAIL: EMAIL, FIXTURE_PASSWORD: SITE_PW });
+const again = await run("scripts/bootstrap.mjs", { FIXTURE_EMAIL: EMAIL, FIXTURE_PASSWORD: SITE_PW }, ["--with-key"]);
 check("re-run resumes without step-up or duplicates", again.code === 0 && seen.slice(callsBefore).join() === "PUT /v1/vaults/:id/secrets/fixture/password");
 
 const cookiesFile = join(mkdtempSync(join(tmpdir(), "bridge-selftest-")), "cookies.json");
@@ -167,6 +210,7 @@ env.DEMO_SHOTS_DIR = join(tmpdir(), "bridge-selftest-shots"); // never the real 
 const demo = await run("src/demo.mjs", {}, ["--headless", "--save-cookies"]);
 check("demo exits 0", demo.code === 0);
 check("fill reported as filled", demo.out.includes('"status":"filled"'));
+check("the human key is not sent to open a session or collect the secret", db.sentHumanKey !== true);
 check("members-only page refused before login", /1\. agent, signed out[\s\S]*-> HTTP 403, signed in: no/.test(demo.out));
 check("members-only page shows the account after login", /3\. agent asks[\s\S]*-> HTTP 200[\s\S]*account's username: yes[\s\S]*signed in: yes/.test(demo.out) && sessions.size === 1);
 check("agent browses after login", /4\. agent browses[\s\S]*member home[\s\S]*member directory\s+HTTP 200/.test(demo.out));
@@ -198,7 +242,7 @@ try {
   check(`MCP server runs (${err.message})`, false);
 }
 
-// ---- setup started from the MCP server: the person answers on a local page, the client gets only a status ----
+// ---- setup started from the MCP server: approved on 1Claw's page, the client gets only a status ----
 let setupOut = "";
 try {
   const envFile2 = join(mkdtempSync(join(tmpdir(), "bridge-selftest-")), "setup.env");
@@ -206,58 +250,66 @@ try {
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "src/mcp-server.mjs")], env: { ...env, DEMO_ENV_FILE: envFile2, DEMO_HEADLESS: "1", DEMO_NO_OPEN: "1" }, stderr: "ignore" }));
   const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); setupOut += JSON.stringify(r); return r; };
   const parsed = (r) => { try { return JSON.parse(r.content[0].text); } catch { return {}; } };
+  /** Poll inject_sites, as Claude would, until the site is listed. */
+  const listed = async (name) => {
+    let last = {};
+    for (let i = 0; i < 60; i++) {
+      last = parsed(await call("inject_sites"));
+      if (last.sites?.some((x) => x.site === name) || last.setup_in_progress?.some((x) => x.site === name && x.status === "failed")) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return last;
+  };
 
   const empty = parsed(await call("inject_sites"));
   const early = await call("inject_login", { site: "viaclaude" });
   const plain = await call("inject_setup", { login_url: "http://example.com/login" });
   const start = parsed(await call("inject_setup", { login_url: `${site.url}/login`, site: "viaclaude" }));
-  const page = start.page ?? "http://127.0.0.1:1/x/";
-  const origin = new URL(page).origin;
-  const state = async () => (await fetch(page + "state")).json();
-  const post = (body, headers = { origin }) => fetch(page + "answer", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
-  /** Wait for the page to ask something with this field, then answer it as the person would. */
-  const answer = async (field, values) => {
-    for (let i = 0; i < 100; i++) {
-      const st = await state();
-      if (st.status !== "running") throw new Error(`setup ${st.status}: ${st.message}`);
-      if (st.prompt?.fields.some((f) => f.name === field)) return (await post({ id: st.prompt.id, values })).status;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`the page never asked for ${field}`);
-  };
-
-  const html = await (await fetch(page)).text();
-  const wrongPath = await fetch(`${origin}/not-the-token/state`);
-  const first = await state();
-  const noOrigin = await post({ id: first.prompt?.id, values: {} }, {});
+  const asked = await pendingFor("viaclaude");
   const during = parsed(await call("inject_sites"));
-  const posted = await answer("email", { email: EMAIL, password: SITE_PW, totp: false });
-  await answer("value", { value: ACCOUNT_PW });
-  let last = {};
-  for (let i = 0; i < 100 && (last = await state()).status === "running"; i++) await new Promise((r) => setTimeout(r, 100));
-  const after = parsed(await call("inject_sites"));
+  decide("viaclaude", { status: "approved", username: EMAIL, password: SITE_PW });
+  const after = await listed("viaclaude");
   const login = await call("inject_login", { site: "viaclaude" });
+
+  // A second site reuses the pairing and the agent, and a denial sets nothing up.
+  await call("inject_setup", { login_url: `${site.url}/login`, site: "denied", username: EMAIL });
+  const second = await pendingFor("denied");
+  decide("denied", { status: "denied" });
+  const refused = await listed("denied");
   await client.close();
   const env2 = (() => { try { return readFileSync(envFile2, "utf8"); } catch { return ""; } })();
 
   check("setup tool: nothing set up says how to start", empty.sites?.length === 0 && /inject_setup/.test(empty.next ?? "") && early.isError === true && /inject_setup/.test(early.content[0].text));
   check("setup tool: plain http login pages refused", plain.isError === true);
-  check("setup tool: returns a local page and builds the profile", start.status === "waiting_for_you" && start.profile_created === true && /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{20,}\/$/.test(page) && html.includes("1Claw Inject setup"));
-  check("setup page: wrong path and cross-site posts refused", wrongPath.status === 404 && noOrigin.status === 403);
-  check("setup tool: progress is visible while waiting", during.setup_in_progress?.[0]?.status === "waiting_for_you");
-  check("setup page: answers accepted and setup completes", posted === 204 && last.status === "done" && last.steps?.length === 6);
-  check("setup tool: the new site is listed and signs in", after.sites?.some((x) => x.site === "viaclaude" && x.username === EMAIL) && /\\"signed_in\\": true/.test(JSON.stringify(login)));
-  check("setup tool: passwords in no tool result, page state or setup file", ![setupOut, JSON.stringify(last), html, env2].some((t) => t.includes(SITE_PW) || t.includes(ACCOUNT_PW)) && /SITE_VIACLAUDE_BINDING_ID=/.test(env2));
+  check("setup tool: returns the code and 1Claw's approval link, and builds the profile", start.status === "waiting_for_you" && start.code === "ABCD-1234" && start.approve_url?.includes("/browser-setup/") && start.profile_created === true);
+  check("setup tool: the request names the site, its selectors and a new device, with no key", asked?.site.login_url === `${site.url}/login` && asked.site.selectors?.password === "#user_form_login #password" && !!asked.device?.public_key_pin && !asked.reused && /Claude Desktop/.test(asked.client_name ?? ""));
+  check("setup tool: progress is visible while waiting", during.setup_in_progress?.[0]?.status === "waiting_for_you" && during.setup_in_progress[0].code === "ABCD-1234");
+  check("setup tool: once approved, the site is listed and signs in", after.sites?.some((x) => x.site === "viaclaude" && x.username === EMAIL) && /\\"signed_in\\": true/.test(JSON.stringify(login)));
+  check("setup tool: a second site reuses the device and agent", second?.reused === true && !!second.agent_id && !second.device);
+  check("setup tool: a denied request sets nothing up and says so", refused.setup_in_progress?.some((x) => x.site === "denied" && x.status === "failed" && /denied/.test(x.message)) && !/SITE_DENIED_BINDING_ID/.test(env2));
+  check("setup tool: the site password is in no tool result or the setup file", !setupOut.includes(SITE_PW) && !env2.includes(SITE_PW) && /SITE_VIACLAUDE_BINDING_ID=/.test(env2) && (statSync(envFile2).mode & 0o077) === 0);
 } catch (err) {
   check(`setup from the MCP server runs (${err.message})`, false);
 }
 
-// ---- the one-command form: a login URL in, a set-up site out ----
+// ---- the one-command form: a login URL in, a set-up site out, approved on 1Claw's page ----
 {
   const envFile3 = join(mkdtempSync(join(tmpdir(), "bridge-selftest-")), "setup.env");
-  const cli = await run("bin/cli.mjs", { DEMO_ENV_FILE: envFile3, VIACLI_EMAIL: EMAIL, VIACLI_PASSWORD: SITE_PW, ONECLAW_ACCOUNT_PASSWORD: ACCOUNT_PW }, ["setup", `${site.url}/login`, "--site", "viacli"]);
+  const running = run("bin/cli.mjs", { DEMO_ENV_FILE: envFile3, DEMO_NO_OPEN: "1", ONECLAW_API_KEY: "" }, ["setup", `${site.url}/login`, "--site", "viacli", "--username", EMAIL]);
+  const asked = await pendingFor("viacli");
+  decide("viacli", { status: "approved", password: SITE_PW });
+  const cli = await running;
   const env3 = (() => { try { return readFileSync(envFile3, "utf8"); } catch { return ""; } })();
-  check("cli: setup <login-url> builds the profile and sets the site up", cli.code === 0 && /SITE_VIACLI_BINDING_ID=/.test(env3) && !cli.out.includes(SITE_PW));
+  check("cli: setup <login-url> builds the profile and sets the site up with no key", cli.code === 0 && asked?.site.username === EMAIL && cli.out.includes("ABCD-1234") && /SITE_VIACLI_BINDING_ID=/.test(env3) && /ONECLAW_BRIDGE_CREDENTIAL=bb_/.test(env3) && /SITE_VIACLI_USERNAME=ada@example.com/.test(env3) && !cli.out.includes(SITE_PW) && !env3.includes(SITE_PW));
+
+  // A machine set up the key-based way keeps its pairing but gets a fresh agent:
+  // the old agent is tied to the old vault and could not collect the new secret.
+  const mixing = run("bin/cli.mjs", { DEMO_NO_OPEN: "1" }, ["setup", `${site.url}/login`, "--site", "mixed"]);
+  const mixed = await pendingFor("mixed");
+  decide("mixed", { status: "approved", username: EMAIL, password: SITE_PW });
+  const mix = await mixing;
+  const env1 = (() => { try { return readFileSync(envFile, "utf8"); } catch { return ""; } })();
+  check("hosted setup on a key-based machine reuses the device but not the old agent", mix.code === 0 && mixed?.reused === true && !mixed.agent_id && env1.includes(`ONECLAW_AGENT_ID=${db.agent.id}`) && /ONECLAW_AGENT_VAULT_ID=/.test(env1));
 }
 
 // ---- with nothing overridden, setup and added profiles come from the user's own folder ----

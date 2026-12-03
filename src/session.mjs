@@ -2,6 +2,8 @@
 // "agent" tab driven by stock Puppeteer through the bridge's gated endpoint.
 // Shared by the terminal demo and the Claude Desktop (MCP) server.
 // Nothing here writes to stdout: the MCP server owns stdout for its protocol.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { SaasDriver, startBridge } from "@1claw/browser-bridge";
 import { BRIDGE_VERSION, ENV_FILE, oneclaw, siteValue } from "./lib.mjs";
@@ -9,11 +11,11 @@ import { BRIDGE_VERSION, ENV_FILE, oneclaw, siteValue } from "./lib.mjs";
 const SHARED = ["ONECLAW_BRIDGE_CREDENTIAL", "ONECLAW_AGENT_ID", "ONECLAW_AGENT_API_KEY"];
 
 /** The first setup value missing for these sites, as a message fit to show, or null. */
-export function missingSetup(state, sites) {
+export function missingSetup(state, sites, { needUsername = true } = {}) {
   const k = SHARED.find((name) => !state[name]);
   if (k) return `${k} is missing from ${ENV_FILE}. Run: npm run bootstrap`;
   for (const site of sites) {
-    if (!siteValue(state, site.name, "BINDING_ID") || !siteValue(state, site.name, "USERNAME")) {
+    if (!siteValue(state, site.name, "BINDING_ID") || (needUsername && !siteValue(state, site.name, "USERNAME"))) {
       return `Site "${site.name}" has not been set up. Run: npm run bootstrap -- --site ${site.name}`;
     }
   }
@@ -48,7 +50,7 @@ class WithLoginForm {
  * passed in; `login(name)` signs in to one of them.
  * @returns {{ sites, page, login(name, hooks?), close() }}
  */
-export async function openSession({ cfg, humanKey, browserPath, headless = false, sites }) {
+export async function openSession({ cfg, browserPath, headless = false, sites }) {
   const byName = new Map(sites.map((site) => [site.name, site]));
   const bindingOf = (site) => siteValue(cfg, site.name, "BINDING_ID");
   const apiUrl = (cfg.ONECLAW_API_URL || "https://api.1claw.co").replace(/\/$/, "");
@@ -63,7 +65,8 @@ export async function openSession({ cfg, humanKey, browserPath, headless = false
     new SaasDriver({
       baseUrl: apiUrl,
       bridgeCredential: cfg.ONECLAW_BRIDGE_CREDENTIAL,
-      userToken: humanKey,
+      // No user token: the paired device credential opens the session and
+      // collects the secret; the agent token only asks whether a fill is allowed.
       agentToken,
       agentId: cfg.ONECLAW_AGENT_ID,
       bridgeVersion: BRIDGE_VERSION,
@@ -75,9 +78,24 @@ export async function openSession({ cfg, humanKey, browserPath, headless = false
     }])),
   );
 
+  // Opt-in debugging: DEMO_TRACE_DIR=<folder> logs each step of a fill to stderr
+  // and saves the bridge's own pictures of the fill page there. Those pictures
+  // show the login page (never the moment the password is typed) and may show
+  // the username, so treat the folder as private.
+  const traceDir = cfg.DEMO_TRACE_DIR;
+  let traceN = 0;
+  const onStep = traceDir && ((e) => {
+    process.stderr.write(`[trace] ${e.op} ${e.step} ${e.ok ? "ok" : "FAILED"}${e.detail ? `  ${e.detail}` : ""}\n`);
+    if (e.screenshotPng) {
+      mkdirSync(traceDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(traceDir, `${String(++traceN).padStart(2, "0")}-${e.step}.png`), Buffer.from(e.screenshotPng), { mode: 0o600 });
+    }
+  });
+
   const bridge = await startBridge({
     executablePath: browserPath,
     backend,
+    ...(onStep ? { onStep } : {}),
     host: "127.0.0.1",
     port: 0,
     args: headless ? ["--headless=new"] : [],

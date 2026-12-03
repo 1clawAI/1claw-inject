@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "1claw-inject",
   "display_name": "1Claw Inject",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Lets Claude sign in to websites and browse them, with each password typed from a 1Claw vault. Claude never sees a password.",
-  "long_description": "Claude drives a real browser through 1Claw Browser Bridge. Signing in is one tool call that returns a status; the password is typed by the bridge from your 1Claw vault on a page Claude cannot script. To add a site, ask Claude to set it up with its login page: a local page opens in your browser where you type the site login and confirm with 1Claw. Needs a 1Claw account and a Chromium-family browser.",
+  "long_description": "Claude drives a real browser through 1Claw Browser Bridge. Signing in is one tool call that returns a status; the password is typed by the bridge from your 1Claw vault on a page Claude cannot script. To add a site, ask Claude to set it up with its login page: 1Claw's approval page opens in your browser, where you type the site password and approve with your passkey. Needs a 1Claw account and a Chromium-family browser.",
   "author": {
     "name": "Kevin J",
     "url": "https://github.com/kmjones1979"
@@ -24,10 +24,7 @@
       "command": "node",
       "args": [
         "${__dirname}/src/mcp-server.mjs"
-      ],
-      "env": {
-        "ONECLAW_API_KEY": "${user_config.api_key}"
-      }
+      ]
     }
   },
   "tools": [
@@ -37,7 +34,7 @@
     },
     {
       "name": "inject_setup",
-      "description": "Set up sign-in for a site. You type the login on a local page; Claude gets a status."
+      "description": "Set up sign-in for a site. You approve it and type the password on 1Claw's page; Claude gets a status."
     },
     {
       "name": "inject_login",
@@ -52,15 +49,6 @@
       "description": "Screenshot the current page."
     }
   ],
-  "user_config": {
-    "api_key": {
-      "type": "string",
-      "title": "1Claw Human API key",
-      "description": "Your 1ck_... key. Stored in the system keychain.",
-      "sensitive": true,
-      "required": true
-    }
-  },
   "compatibility": {
     "platforms": [
       "darwin",
