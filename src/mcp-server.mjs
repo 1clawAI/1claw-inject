@@ -18,8 +18,7 @@
  *
  * Config (env, falling back to the setup file written by setup):
  *   DEMO_ENV_FILE     path to the setup file, if not ~/.config/1claw-inject/setup.env
- *   DEMO_SITES_DIR    the only folder of site profiles to use, instead of the
- *                     built-in ones plus ~/.config/1claw-inject/sites
+ *   DEMO_SITES_DIR    folder of site profiles, if not ~/.config/1claw-inject/sites
  *   DEMO_BROWSER      browser name, if not the first installed one
  *                     (see `npm run demo -- --list-browsers`)
  *   DEMO_HEADLESS=1   no visible window
@@ -31,9 +30,10 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { pickBrowser } from "./browsers.mjs";
 import { rmSync } from "node:fs";
-import { ENV_FILE, listSites, loadSite, readConfig, readEnvFile, siteKey, siteValue, writeEnvFile } from "./lib.mjs";
+import { ENV_FILE, listSites, loadSite, readConfig, readEnvFile, siteKey, writeEnvFile } from "./lib.mjs";
 import { buildProfile, profileFile, profileNameFor, saveProfile } from "./profile.mjs";
-import { checkSignedIn, missingSetup, openSession } from "./session.mjs";
+import { checkSignedIn, openSession } from "./session.mjs";
+import { isPaired, knownSites, removeBinding } from "./bindings.mjs";
 import { applyHostedResult, awaitHostedSetup, openInBrowser, requestHostedSetup } from "./hosted-setup.mjs";
 
 // Empty env values (an unfilled optional setting) must not mask the setup file.
@@ -43,19 +43,13 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !
 const config = () => ({ ...readConfig(), ...env });
 const HOW_TO_SET_UP = "Call inject_setup with the site's login page URL to set one up.";
 
-/** Site profiles that have been set up. Others exist but cannot sign in yet. */
-const readySites = (cfg) =>
-  listSites().map((name) => { try { return loadSite(name); } catch { return null; } })
-    .filter((site) => site && siteValue(cfg, site.name, "BINDING_ID"));
 
 let starting; // one browser session, started on first use
 function session() {
   starting ??= (async () => {
     const cfg = config();
-    const sites = readySites(cfg);
-    if (sites.length === 0) throw new Error(`No site has been set up yet (looked in ${ENV_FILE}). ${HOW_TO_SET_UP}`);
-    const missing = missingSetup(cfg, sites, { needUsername: false });
-    if (missing) throw new Error(missing.replace(/ Run: npm run bootstrap.*$/, " Call inject_setup to finish setting up."));
+    const { sites } = await knownSites(cfg);
+    if (sites.length === 0) throw new Error(`No site has been set up yet${isPaired(cfg) ? "" : ` (looked in ${ENV_FILE})`}. ${HOW_TO_SET_UP}`);
     const browser = pickBrowser({ name: cfg.DEMO_BROWSER });
     return openSession({ cfg, browserPath: browser.path, headless: cfg.DEMO_HEADLESS === "1", sites });
   })();
@@ -89,29 +83,29 @@ async function describe(page, status) {
   return { http_status: status, url: page.url(), ...seen };
 }
 
-const server = new McpServer({ name: "1claw-inject", version: "1.3.0" });
+const server = new McpServer({ name: "1claw-inject", version: "1.4.0" });
 
 server.registerTool(
   "inject_sites",
   {
     title: "List sites",
-    description: "List the sites that are set up for sign-in, with the name to pass to inject_login.",
+    description: "List the sites that are set up for sign-in, with the name to pass to inject_login. The list comes from 1Claw, so it includes sites set up on the user's other machines or in their 1Claw dashboard.",
     inputSchema: {},
     annotations: { readOnlyHint: true },
   },
   guard(async () => {
     const cfg = config();
-    const ready = readySites(cfg);
-    const waiting = listSites().filter((name) => !ready.some((site) => site.name === name));
+    const { sites: ready, notSetUp: waiting, warning } = await knownSites(cfg);
     const progress = [...setups].filter(([, run]) => run.status !== "done").map(([site, run]) => ({ site, status: run.status === "running" ? "waiting_for_you" : run.status, message: run.message || undefined, ...(run.status === "running" ? { code: run.code, approve_url: run.approve_url } : {}) }));
     return text({
       sites: ready.map((site) => {
-        const username = siteValue(cfg, site.name, "USERNAME");
-        return { site: site.name, origin: site.origin, ...(username ? { username } : { warning: "The username for this site is not known here, so only the password will be typed. Call inject_setup again with the username." }) };
+        const username = site.username;
+        return { site: site.name, origin: site.origin, ...(username ? { username } : { warning: "1Claw has no username for this site, so only the password will be typed. Call inject_setup again with the username." }), ...(site.here ? {} : { set_up_elsewhere: true }) };
       }),
+      ...(warning ? { warning } : {}),
       ...(waiting.length ? { profiles_not_set_up: waiting } : {}),
       ...(progress.length ? { setup_in_progress: progress } : {}),
-      ...(ready.length === 0 ? { next: `No site is set up yet (looked in ${ENV_FILE}). ${HOW_TO_SET_UP}` } : {}),
+      ...(ready.length === 0 ? { next: `No site is set up yet${isPaired(cfg) ? "" : ` (looked in ${ENV_FILE})`}. ${HOW_TO_SET_UP}` } : {}),
     });
   }),
 );
@@ -158,18 +152,22 @@ server.registerTool(
     const first = [...setups].find(([, run]) => run.status === "running");
     if (first && !paired) throw new Error(`The first setup on this machine ("${first[0]}", code ${first[1].code}) is still waiting for the user to approve. Once it is approved, more sites can be set up, several at a time.`);
 
+    // A site may be known only to 1Claw (set up on another machine): it can be
+    // set up again from here without its login page being given a second time.
+    const remote = (await knownSites(cfg)).sites.find((x) => x.name === name);
     let created = false;
     if (url) {
-      if (listSites().includes(name)) {
-        const existing = loadSite(name);
-        if (!existing.allowedHosts.includes(url.hostname)) throw new Error(`There is already a site called "${name}", for ${existing.origin}. Pass a different site name.`);
-      } else {
+      const existing = remote ?? (listSites().includes(name) ? loadSite(name) : null);
+      if (existing && !existing.allowedHosts.includes(url.hostname)) throw new Error(`There is already a site called "${name}", for ${existing.origin}. Pass a different site name.`);
+      if (!listSites().includes(name)) {
         const { profile } = await buildProfile({ loginUrl: url.href, name, browserPath: pickBrowser({ name: cfg.DEMO_BROWSER }).path });
         saveProfile(profile);
         created = true;
       }
     }
-    const site = loadSite(name);
+    const site = listSites().includes(name) ? loadSite(name) : remote;
+    if (!site) throw new Error(`There is no site called "${name}". Pass login_url, its login page, to add it.`);
+    const previous = remote?.bindingId;
     const apiUrl = cfg.ONECLAW_API_URL || "https://api.1claw.co";
     const request = await requestHostedSetup({ apiUrl, site, state, save: () => writeEnvFile(state), username, clientName: "1Claw Inject for Claude Desktop" });
     const run = { status: "running", code: request.user_code, approve_url: request.approve_url, message: "" };
@@ -181,6 +179,8 @@ server.registerTool(
         const latest = readEnvFile();
         applyHostedResult({ state: latest, site, apiUrl, res, username });
         writeEnvFile(latest);
+        // Setting a site up again makes a new binding; drop the one it replaces.
+        if (previous && previous !== res.binding.id) await removeBinding({ ...cfg, ...latest }, previous).catch(() => {});
         await resetSession();
         run.status = "done";
       })
@@ -197,15 +197,23 @@ server.registerTool(
   {
     title: "Remove a site",
     description:
-      "Forget a site on this machine: deletes its profile and its entry in the setup file, so it can no longer be signed in to from here. It does not delete the password or the binding held by 1Claw; tell the user they can remove those in their 1Claw dashboard. Only do this when the user asks to remove that site.",
+      "Remove a site so it can no longer be signed in to: removes its binding from 1Claw (for every machine, not only this one) and forgets it here. The stored password stays in the user's 1Claw vault; tell them they can delete it in their 1Claw dashboard. Only do this when the user asks to remove that site.",
     inputSchema: { site: z.string().describe("Site name from inject_sites") },
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   },
   guard(async ({ site: name }) => {
-    if (!listSites().includes(name)) throw new Error(`Unknown site "${name}". Sites: ${listSites().join(", ") || "none"}.`);
+    const cfg = config();
+    const site = (await knownSites(cfg)).sites.find((x) => x.name === name);
+    const hasProfile = listSites().includes(name);
+    if (!site && !hasProfile) throw new Error(`Unknown site "${name}". Call inject_sites for the names.`);
     if (setups.get(name)?.status === "running") throw new Error(`Setup for "${name}" is still waiting for the user. Let it finish or expire first.`);
+    // 1Claw first: if it refuses, nothing is forgotten here and the site still works.
+    if (site) {
+      try { await removeBinding(cfg, site.bindingId); } catch (err) {
+        if (!(err?.status === 404)) throw new Error(`1Claw did not remove "${name}", so nothing was changed: ${err.message}. The user can remove it in their 1Claw dashboard.`);
+      }
+    }
     const state = readEnvFile();
-    const wasSetUp = !!state[siteKey(name, "BINDING_ID")];
     for (const field of ["BINDING_ID", "USERNAME", "POLICY_ID"]) delete state[siteKey(name, field)];
     writeEnvFile(state);
     rmSync(profileFile(name), { force: true });
@@ -213,8 +221,8 @@ server.registerTool(
     await resetSession();
     return text({
       removed: name,
-      message: wasSetUp
-        ? "Removed from this machine. The password and the binding are still held by 1Claw: the user can delete them in their 1Claw dashboard (Browser Bridge bindings, and the vault secret)."
+      message: site
+        ? `Removed. 1Claw will no longer type the password for this site, from this machine or any other. The stored password itself is still in the user's 1Claw vault${site.secretPath ? ` (at ${site.secretPath})` : ""}: they can delete it in their 1Claw dashboard.`
         : "Removed from this machine. It had not been set up, so nothing is held by 1Claw for it.",
     });
   }),
@@ -231,11 +239,13 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   guard(async ({ site: name }) => {
-    const s = await session();
+    let s = await session();
+    // A site set up elsewhere since the browser opened: start again with the current list.
+    if (!s.sites.some((x) => x.name === name) && (await knownSites(config())).sites.some((x) => x.name === name)) { await resetSession(); s = await session(); }
     const site = s.sites.find((x) => x.name === name);
     if (!site) throw new Error(`Unknown site "${name}". Set up: ${s.sites.map((x) => x.name).join(", ")}. For another site, call inject_setup.`);
     const { result } = await s.login(name);
-    const after = await checkSignedIn(s.page, site, siteValue(config(), name, "USERNAME"));
+    const after = await checkSignedIn(s.page, site, site.username);
     return text({ fill: result, signed_in: result.status === "filled" && after.signedIn, http_status: after.status, url: after.url, member: after.member || undefined });
   }),
 );

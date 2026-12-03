@@ -22,7 +22,8 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { browserFromArgs } from "./browsers.mjs";
-import { ROOT, ask, cookiesFile, loadSite, need, readConfig, siteNameFrom, siteValue } from "./lib.mjs";
+import { ROOT, ask, cookiesFile, need, readConfig } from "./lib.mjs";
+import { pickSite } from "./bindings.mjs";
 import { checkSignedIn, missingSetup, openSession } from "./session.mjs";
 
 const argv = process.argv.slice(2);
@@ -30,9 +31,9 @@ const flag = (n) => argv.includes(`--${n}`);
 
 const cfg = { ...readConfig(), ...process.env };
 let site;
-try { site = loadSite(siteNameFrom(argv, cfg)); } catch (err) { console.error(err.message); process.exit(2); }
-if (missingSetup(cfg, [site])) { console.error(missingSetup(cfg, [site])); process.exit(2); }
-const username = siteValue(cfg, site.name, "USERNAME");
+if (missingSetup(cfg)) { console.error(missingSetup(cfg)); process.exit(2); }
+try { site = await pickSite(cfg, argv, cfg); } catch (err) { console.error(err.message); process.exit(2); }
+const username = site.username;
 const siteArg = ` -- --site ${site.name}`;
 
 // One folder per run: screenshots/<site>/2026-12-02_16-30-05/01-....png

@@ -6,28 +6,24 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { SaasDriver, startBridge } from "@1claw/browser-bridge";
-import { BRIDGE_VERSION, ENV_FILE, oneclaw, siteValue } from "./lib.mjs";
+import { BRIDGE_VERSION, ENV_FILE } from "./lib.mjs";
+import { agentToken as mintAgentToken } from "./bindings.mjs";
 
 const SHARED = ["ONECLAW_BRIDGE_CREDENTIAL", "ONECLAW_AGENT_ID", "ONECLAW_AGENT_API_KEY"];
 
-/** The first setup value missing for these sites, as a message fit to show, or null. */
-export function missingSetup(state, sites, { needUsername = true } = {}) {
+/** The first pairing value missing from the setup, as a message fit to show, or null. */
+export function missingSetup(state) {
   const k = SHARED.find((name) => !state[name]);
-  if (k) return `${k} is missing from ${ENV_FILE}. Run: npm run bootstrap`;
-  for (const site of sites) {
-    if (!siteValue(state, site.name, "BINDING_ID") || (needUsername && !siteValue(state, site.name, "USERNAME"))) {
-      return `Site "${site.name}" has not been set up. Run: npm run bootstrap -- --site ${site.name}`;
-    }
-  }
-  return null;
+  return k ? `${k} is missing from ${ENV_FILE}. Run: npm run bootstrap` : null;
 }
 
 /**
- * The hosted vault's binding stores which secret and which hosts, but not the
- * username or form selectors, and the fill happens on a page the agent cannot
- * script. So the bridge has to type the email too. This wraps the hosted driver
- * and adds those non-secret details to each grant; the vault still decides
- * whether the fill may happen, and is still the only place the password lives.
+ * The fill happens on a page the agent cannot script, so the bridge types the
+ * username too. 1Claw keeps the username and form selectors on the binding and
+ * the bridge reads them from each grant. A binding made by the older key-based
+ * setup has none, so this wraps the hosted driver and fills only those gaps
+ * from the local profile: whatever the grant carries wins. The vault still
+ * decides whether the fill may happen, and is the only place the password lives.
  */
 class WithLoginForm {
   #inner; #forms;
@@ -41,25 +37,23 @@ class WithLoginForm {
   policySnapshot() { return this.#inner.policySnapshot(); }
   async authorizeFill(req) {
     const decision = await this.#inner.authorizeFill(req);
-    return decision.kind === "grant" ? { ...decision, ...this.#forms.get(decision.bindingId) } : decision;
+    return decision.kind === "grant" ? { ...this.#forms.get(decision.bindingId), ...decision } : decision;
   }
 }
 
 /**
  * Start the bridge and connect the agent tab. One browser serves every site
  * passed in; `login(name)` signs in to one of them.
+ * @param sites from knownSites(): each has bindingId, username and selectors.
  * @returns {{ sites, page, login(name, hooks?), close() }}
  */
 export async function openSession({ cfg, browserPath, headless = false, sites }) {
   const byName = new Map(sites.map((site) => [site.name, site]));
-  const bindingOf = (site) => siteValue(cfg, site.name, "BINDING_ID");
+  const bindingOf = (site) => site.bindingId;
   const apiUrl = (cfg.ONECLAW_API_URL || "https://api.1claw.co").replace(/\/$/, "");
 
   // The agent's own short-lived JWT, minted fresh each run from its ocv_ key.
-  const { access_token: agentToken } = await oneclaw(apiUrl)("POST", "/v1/auth/agent-token", {
-    body: { agent_id: cfg.ONECLAW_AGENT_ID, api_key: cfg.ONECLAW_AGENT_API_KEY },
-    what: "minting the agent token",
-  });
+  const agentToken = await mintAgentToken(cfg);
 
   const backend = new WithLoginForm(
     new SaasDriver({
@@ -72,7 +66,7 @@ export async function openSession({ cfg, browserPath, headless = false, sites })
       bridgeVersion: BRIDGE_VERSION,
     }),
     new Map(sites.map((site) => [bindingOf(site), {
-      username: siteValue(cfg, site.name, "USERNAME"),
+      ...(site.username ? { username: site.username } : {}),
       ...(site.usernameSelector ? { usernameSelector: site.usernameSelector } : {}),
       ...(site.submitSelector ? { submitSelector: site.submitSelector } : {}),
     }])),

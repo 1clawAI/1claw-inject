@@ -62,7 +62,10 @@ const site = await listen(async (req, res) => {
 });
 
 // ---- stand-in 1Claw API ----
-const db = { vaults: [], secrets: new Map(), agent: null, agentJwt: null, bb: null, binding: null, session: null, grant: null, requests: new Map(), devices: new Set() };
+const db = { vaults: [], secrets: new Map(), agent: null, agentJwt: null, bb: null, binding: null, session: null, grant: null, requests: new Map(), devices: new Set(), bindings: new Map(), agents: new Map(), jwts: new Map() };
+/** Record a binding and who may read it. `db.binding` stays the newest one. */
+const addBinding = (b) => { db.binding = b; db.bindings.set(b.id, { binding: b, agent: db.agent?.id }); return b; };
+const readable = (jwt) => [...db.bindings.values()].filter((x) => x.agent && x.agent === db.jwts.get(jwt)).map((x) => x.binding);
 /** What the person does on 1Claw's approval page: type the login and approve (or deny). */
 const decide = (label, decision) => {
   const r = [...db.requests.values()].find((x) => x.site.label === label && x.status === "pending");
@@ -91,15 +94,15 @@ const api = await listen(async (req, res) => {
   let m;
 
   if (route === "POST /v1/auth/agent-token") {
-    if (json.api_key !== db.agent?.key) return deny(401, "bad agent key");
-    db.agentJwt = "jwt_" + randomBytes(8).toString("hex");
+    if (!json.api_key || json.api_key !== db.agents.get(json.agent_id)) return deny(401, "bad agent key");
+    db.agentJwt = "jwt_" + randomBytes(8).toString("hex"); db.jwts.set(db.agentJwt, json.agent_id);
     return send(200, { access_token: db.agentJwt, expires_in: 3600 });
   }
   if (route === "POST /v1/auth/reauth/begin") return deny(400, "No passkeys registered.");
   if (route === "GET /v1/vaults") return human ? send(200, { vaults: db.vaults }) : deny(401, "unauthorized");
   if (route === "POST /v1/vaults") { const v = { id: randomUUID(), name: json.name }; db.vaults.push(v); return human ? send(201, v) : deny(401, "unauthorized"); }
   if ((m = /^PUT \/v1\/vaults\/([^/]+)\/secrets\/(.+)$/.exec(route))) { if (!human) return deny(401, "unauthorized"); db.secrets.set(`${m[1]}:${m[2]}`, json.value); return send(201, { id: randomUUID(), path: m[2], version: 1 }); }
-  if (route === "POST /v1/agents") { db.agent = { id: randomUUID(), key: "ocv_" + randomBytes(8).toString("hex"), vaults: json.vault_ids }; return send(201, { agent: { id: db.agent.id }, api_key: db.agent.key }); }
+  if (route === "POST /v1/agents") { db.agent = { id: randomUUID(), key: "ocv_" + randomBytes(8).toString("hex"), vaults: json.vault_ids }; db.agents.set(db.agent.id, db.agent.key); return send(201, { agent: { id: db.agent.id }, api_key: db.agent.key }); }
   if (/^POST \/v1\/vaults\/[^/]+\/policies$/.test(route)) return json.principal_id === db.agent?.id ? send(201, { id: randomUUID() }) : deny(400, "unknown principal");
   if (route === "POST /v1/browser/devices") {
     if (!human || !stepUp) return deny(403, "requires re-authentication. Use purpose 'browser.device.pair'");
@@ -109,8 +112,7 @@ const api = await listen(async (req, res) => {
   }
   if (route === "POST /v1/browser/credentials") {
     if (!human || !stepUp) return deny(403, "requires re-authentication. Use purpose 'browser.credential.create'");
-    db.binding = { id: randomUUID(), ...json };
-    return send(201, db.binding);
+    return send(201, addBinding({ id: randomUUID(), ...json }));
   }
   // ---- hosted setup: no bearer on either route ----
   if (route === "POST /v1/browser/setup-requests") {
@@ -131,14 +133,23 @@ const api = await listen(async (req, res) => {
     const vault = db.vaults.find((v) => v.name === "browser-logins") ?? (db.vaults.push({ id: randomUUID(), name: "browser-logins" }), db.vaults.at(-1));
     const secretPath = `browser/${r.site.allowed_hosts[0]}`;
     db.secrets.set(`${vault.id}:${secretPath}`, r.password);
-    db.binding = { id: randomUUID(), label: r.site.label, vault_id: vault.id, secret_path: secretPath, login_url: r.site.login_url, allowed_hosts: r.site.allowed_hosts, username: r.username ?? r.site.username, selectors: r.site.selectors };
-    const out = { status: "approved", api_url: api.url, vault_id: vault.id, secret_path: secretPath, binding: db.binding, device_id: randomUUID(), bridge_credential: null, agent_api_key: null };
+    const made = { id: randomUUID(), label: r.site.label, vault_id: vault.id, secret_path: secretPath, login_url: r.site.login_url, allowed_hosts: r.site.allowed_hosts, username: r.username ?? r.site.username, selectors: r.site.selectors };
+    const out = { status: "approved", api_url: api.url, vault_id: vault.id, secret_path: secretPath, binding: made, device_id: randomUUID(), bridge_credential: null, agent_api_key: null };
     if (!r.reused) { db.bb = "bb_" + randomBytes(16).toString("base64url"); db.devices.add(db.bb); out.bridge_credential = db.bb; }
-    if (!r.agent_id) { db.agent = { id: randomUUID(), key: "ocv_" + randomBytes(8).toString("hex") }; out.agent_api_key = db.agent.key; }
+    if (!r.agent_id) { db.agent = { id: randomUUID(), key: "ocv_" + randomBytes(8).toString("hex") }; db.agents.set(db.agent.id, db.agent.key); out.agent_api_key = db.agent.key; }
     out.agent_id = db.agent.id;
+    addBinding(made);
     return send(200, out);
   }
   const device = db.devices.has(req.headers["x-1claw-bridge-credential"]);
+  // ---- sites follow the binding: an agent lists and removes the ones it can read ----
+  if (route === "GET /v1/browser/credentials") return db.jwts.has(bearer) ? send(200, { credentials: readable(bearer) }) : deny(401, "unauthorized");
+  if ((m = /^DELETE \/v1\/browser\/credentials\/([^/]+)$/.exec(route))) {
+    if (!db.jwts.has(bearer) || !device) return deny(403, "An agent needs its paired bridge credential");
+    if (!readable(bearer).some((b) => b.id === m[1])) return deny(404, "Binding not found");
+    db.bindings.delete(m[1]); db.removed = (db.removed ?? 0) + 1;
+    res.writeHead(204); return res.end();
+  }
   if ((m = /^POST \/v1\/agents\/([^/]+)\/browser\/sessions$/.exec(route))) {
     if (!device || (bearer && !human) || m[1] !== db.agent.id) return deny(401, "session refused");
     if (bearer) db.sentHumanKey = true;
@@ -147,18 +158,20 @@ const api = await listen(async (req, res) => {
   }
   const inSession = device && req.headers["x-1claw-bridge-session"] === db.session?.token;
   if (/^POST \/v1\/agents\/[^/]+\/browser\/fills$/.test(route)) {
-    if (bearer !== db.agentJwt || !inSession) return deny(403, "fill refused");
+    if (!db.jwts.has(bearer) || !inSession) return deny(403, "fill refused");
     for (const k of ["form_path", "field_names", "redirect_chain", "current_generation", "form_action_origin"]) if (json[k] === undefined) return deny(400, `missing ${k}`);
-    if (json.binding_id !== db.binding.id || !db.binding.allowed_hosts.includes(new URL(json.tab_origin).hostname)) return deny(403, "origin_not_allowed");
-    db.grant = randomUUID();
-    return send(200, { kind: "grant", grant_id: db.grant, binding_id: db.binding.id, login_url: db.binding.login_url, expires_at: new Date(Date.now() + 6e4).toISOString() });
+    const b = readable(bearer).find((x) => x.id === json.binding_id);
+    if (!b) return deny(404, "No such binding");
+    if (!b.allowed_hosts.includes(new URL(json.tab_origin).hostname)) return deny(403, "origin_not_allowed");
+    db.grant = randomUUID(); db.granted = b;
+    return send(200, { kind: "grant", grant_id: db.grant, binding_id: b.id, login_url: b.login_url, username: b.username ?? null, selectors: b.selectors ?? null, expires_at: new Date(Date.now() + 6e4).toISOString() });
   }
   if (/^POST \/v1\/agents\/[^/]+\/browser\/fills\/consume$/.test(route)) {
     if (!inSession || (bearer && !human) || json.grant_id !== db.grant) return deny(403, "consume refused");
     if (bearer) db.sentHumanKey = true;
     db.grant = null;
     res.writeHead(200, { "content-type": "application/octet-stream" });
-    return res.end(Buffer.from(db.secrets.get(`${db.binding.vault_id}:${db.binding.secret_path}`)));
+    return res.end(Buffer.from(db.secrets.get(`${db.granted.vault_id}:${db.granted.secret_path}`)));
   }
   deny(404, `no route ${route}`);
 });
@@ -288,6 +301,38 @@ try {
   const second = await pendingFor("denied");
   decide("denied", { status: "denied" });
   const refused = await listed("denied");
+  // Setting a site up again replaces its binding instead of leaving two.
+  const labelled = (l) => [...db.bindings.values()].filter((x) => x.binding.label === l).map((x) => x.binding.id);
+  const [oldId] = labelled("many-a");
+  await call("inject_setup", { site: "many-a" });
+  await pendingFor("many-a");
+  decide("many-a", { status: "approved", password: SITE_PW });
+  for (let i = 0; i < 80 && labelled("many-a").join() === oldId; i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 40 && labelled("many-a").length > 1; i++) await new Promise((r) => setTimeout(r, 100));
+  const replaced = labelled("many-a");
+
+  // Another paired machine: the same pairing, no site profiles and no per-site
+  // entries. The sites come from 1Claw, and one signs in.
+  const elsewhereDir = mkdtempSync(join(tmpdir(), "bridge-selftest-elsewhere-"));
+  const envFile4 = join(elsewhereDir, "setup.env");
+  writeFileSync(envFile4, readFileSync(envFile2, "utf8").split("\n").filter((l) => !l.startsWith("SITE_")).join("\n"), { mode: 0o600 });
+  const other = new Client({ name: "selftest-elsewhere", version: "1.0.0" });
+  await other.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "src/mcp-server.mjs")], env: { ...env, DEMO_ENV_FILE: envFile4, DEMO_SITES_DIR: join(elsewhereDir, "sites"), DEMO_HEADLESS: "1", DEMO_NO_OPEN: "1" }, stderr: "ignore" }));
+  const otherCall = async (name, args = {}) => { const r = await other.callTool({ name, arguments: args }); setupOut += JSON.stringify(r); return r; };
+  const elsewhere = parsed(await otherCall("inject_sites"));
+  const elsewhereLogin = await otherCall("inject_login", { site: "viaclaude" });
+  await other.close();
+
+  // With 1Claw unreachable, the sites this machine set up are still listed, with a warning.
+  const envFile5 = join(elsewhereDir, "offline.env");
+  writeFileSync(envFile5, readFileSync(envFile2, "utf8").replace(/^ONECLAW_API_URL=.*$/m, "ONECLAW_API_URL=http://127.0.0.1:9"), { mode: 0o600 });
+  const off = new Client({ name: "selftest-offline", version: "1.0.0" });
+  await off.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "src/mcp-server.mjs")], env: { ...env, DEMO_ENV_FILE: envFile5, ONECLAW_API_URL: "", DEMO_HEADLESS: "1", DEMO_NO_OPEN: "1" }, stderr: "ignore" }));
+  const offline = parsed(await off.callTool({ name: "inject_sites", arguments: {} }));
+  await off.close();
+
+  const removedBefore = db.removed ?? 0;
+  const [goneId] = labelled("viaclaude");
   const removed = await call("inject_remove", { site: "viaclaude" });
   const afterRemove = parsed(await call("inject_sites"));
   const gone = await call("inject_login", { site: "viaclaude" });
@@ -305,7 +350,10 @@ try {
   check("setup tool: several sites can be approved in any order and all are kept", !!bothAsked && ["viaclaude", "many-a", "many-b"].every((n) => many.sites?.some((x) => x.site === n)));
   check("setup tool: a second site reuses the device and agent", second?.reused === true && !!second.agent_id && !second.device);
   check("setup tool: a denied request sets nothing up and says so", refused.setup_in_progress?.some((x) => x.site === "denied" && x.status === "failed" && /denied/.test(x.message)) && !/SITE_DENIED_BINDING_ID/.test(env2));
-  check("remove tool: the site is forgotten here and says what 1Claw still holds", removed.isError !== true && /still held by 1Claw/.test(removed.content[0].text) && !afterRemove.sites?.some((x) => x.site === "viaclaude") && gone.isError === true && !/SITE_VIACLAUDE_/.test(env2));
+  check("setup tool: setting a site up again replaces its binding", replaced.length === 1 && replaced[0] !== oldId && !db.bindings.has(oldId));
+  check("sites follow the binding: another paired machine lists them from 1Claw and signs in", ["viaclaude", "many-a", "many-b"].every((n) => elsewhere.sites?.some((x) => x.site === n && x.set_up_elsewhere === true && x.username === EMAIL)) && /\\"signed_in\\": true/.test(JSON.stringify(elsewhereLogin)));
+  check("sites: with 1Claw unreachable, this machine's own sites are listed with a warning", /Could not list sites from 1Claw/.test(offline.warning ?? "") && offline.sites?.some((x) => x.site === "viaclaude"));
+  check("remove tool: the binding is removed from 1Claw with both credentials, and the site is forgotten here", removed.isError !== true && (db.removed ?? 0) === removedBefore + 1 && !db.bindings.has(goneId) && /still in the user's 1Claw vault/.test(removed.content[0].text) && !afterRemove.sites?.some((x) => x.site === "viaclaude") && afterRemove.sites?.some((x) => x.site === "many-b") && gone.isError === true && !/SITE_VIACLAUDE_/.test(env2));
   check("setup tool: the site password is in no tool result or the setup file", !setupOut.includes(SITE_PW) && !env2.includes(SITE_PW) && /ONECLAW_BRIDGE_CREDENTIAL=bb_/.test(env2) && (statSync(envFile2).mode & 0o077) === 0);
 } catch (err) {
   check(`setup from the MCP server runs (${err.message})`, false);

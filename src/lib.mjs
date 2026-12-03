@@ -19,7 +19,7 @@ export const ENV_FILE = override("DEMO_ENV_FILE") || join(HOME_DIR, "setup.env")
 export const PROJECT_ENV = join(ROOT, ".env");
 /** Where a site's saved session cookies go (only written on request). */
 export const cookiesFile = (site) => override("DEMO_COOKIES_FILE") || join(ROOT, "cookies", `${site}.json`);
-export const BRIDGE_VERSION = "0.2.0";
+export const BRIDGE_VERSION = "0.3.0";
 
 /** Read KEY=value lines. Values are written by us, so no quoting rules to honour. */
 export function readEnvFile(path = ENV_FILE) {

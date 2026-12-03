@@ -9,7 +9,8 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import puppeteer from "puppeteer-core";
-import { cookiesFile, loadSite, readConfig, siteNameFrom } from "../src/lib.mjs";
+import { cookiesFile, readConfig } from "../src/lib.mjs";
+import { pickSite } from "../src/bindings.mjs";
 import { checkSignedIn } from "../src/session.mjs";
 import { browserFromArgs } from "../src/browsers.mjs";
 
@@ -17,7 +18,7 @@ const argv = process.argv.slice(2);
 const check = argv.includes("--check");
 const chrome = browserFromArgs(argv).path;
 let site;
-try { site = loadSite(siteNameFrom(argv, { ...readConfig(), ...process.env })); } catch (err) { console.error(err.message); process.exit(2); }
+try { const cfg = { ...readConfig(), ...process.env }; site = await pickSite(cfg, argv, cfg); } catch (err) { console.error(err.message); process.exit(2); }
 const COOKIES_FILE = cookiesFile(site.name);
 if (!existsSync(COOKIES_FILE)) { console.error(`No ${COOKIES_FILE}. Run: npm run demo -- --site ${site.name} --save-cookies`); process.exit(2); }
 

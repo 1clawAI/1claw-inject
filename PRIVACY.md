@@ -8,11 +8,13 @@ itself has no analytics, telemetry or crash reporting. It talks only to the
 
 - **To 1Claw** (`api.1claw.co`, or the API URL you configure): this machine's
   device credential and agent key, to open a session and let 1Claw Browser
-  Bridge collect the site password from your vault. 1Claw's handling of that
+  Bridge collect the site password from your vault. They are also used to ask
+  1Claw for the list of sites this machine may sign in to, and to remove a site
+  when you ask for that. 1Claw's handling of that
   data is covered by [1Claw's privacy policy](https://1claw.co/privacy).
 - **To the websites you set up**: the browser signs in and loads pages on them,
-  as it would if you used the browser yourself. Only sites with a profile can be
-  opened.
+  as it would if you used the browser yourself. Only sites that 1Claw lists for
+  this machine can be opened.
 - **To 1Claw during setup**: the site's name, login address, form selectors
   and your username on it, plus a label for this machine. You type the site
   password on 1Claw's own page, so it does not pass through this project.
