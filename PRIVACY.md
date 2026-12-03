@@ -12,8 +12,12 @@ receive no data from it. It has no analytics, telemetry or crash reporting.
 - **To the websites you set up**: the browser signs in and loads pages on them,
   as it would if you used the browser yourself. Only sites with a profile can be
   opened.
+- **To the setup page on your own computer**: when setup is started from
+  Claude, a page served on `127.0.0.1` asks for the site login and the 1Claw
+  confirmation. What you type there goes to the extension on the same computer
+  and from there to 1Claw. It is not sent to Claude.
 - **To Claude**: what the tools return. That is the list of set-up sites with
-  their usernames, whether a sign-in worked, the title, visible text and
+  their usernames, whether a sign-in or a setup worked, the title, visible text and
   same-site links of pages Claude opens, and screenshots Claude asks for. This
   becomes part of your conversation and is handled under Anthropic's privacy
   policy. Passwords and cookies are never returned to Claude.
