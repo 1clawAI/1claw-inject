@@ -1,14 +1,15 @@
 # Privacy
 
-1Claw Inject runs on your computer. Its authors run no server for it and
-receive no data from it. It has no analytics, telemetry or crash reporting.
+1Claw Inject is published by 1Claw and runs on your computer. The extension
+itself has no analytics, telemetry or crash reporting. It talks only to the
+1Claw service and to the websites you set up, as described below.
 
 ## What leaves your computer
 
 - **To 1Claw** (`api.1claw.co`, or the API URL you configure): this machine's
   device credential and agent key, to open a session and let 1Claw Browser
   Bridge collect the site password from your vault. 1Claw's handling of that
-  data is covered by [1Claw's own privacy policy](https://1claw.co).
+  data is covered by [1Claw's privacy policy](https://1claw.co/privacy).
 - **To the websites you set up**: the browser signs in and loads pages on them,
   as it would if you used the browser yourself. Only sites with a profile can be
   opened.
