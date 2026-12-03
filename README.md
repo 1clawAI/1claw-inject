@@ -31,8 +31,7 @@ sites ship with it: you add your own, as many as you like, by giving Claude a
 login page address. Each gets its own password in your vault; they all share
 one pairing of your machine.
 
-> This is a demo, not an official 1Claw product. It was built against
-> `@1claw/browser-bridge` 0.2.0.
+> A [1Claw](https://1claw.co) project, built on `@1claw/browser-bridge` 0.2.0.
 
 ## Contents
 
@@ -179,7 +178,7 @@ attempts count toward an account lockout.
 
 ```bash
 npm run demo                      # visible browser, stays open until you press Enter
-npm run demo -- --site <name>     # a site other than the default
+npm run demo -- --site <name>     # needed when you have more than one site
 npm run demo:headless             # no window
 npm run demo -- --close           # close the browser as soon as it finishes
 npm run demo -- --save-cookies    # also save the session cookies (see below)
@@ -438,7 +437,7 @@ files, and `.claude/settings.json` stops Claude Code from reading them.
   the agent token says which agent. The agent may ask *whether* a fill is
   allowed; only the paired device, inside the bridge, may collect the secret.
   You granted both when you approved setup.
-- **One addition of this demo.** The hosted binding stores which secret and
+- **One addition of this project.** The hosted binding stores which secret and
   which hosts, but not the username or form selectors. `src/session.mjs` wraps
   the hosted driver and adds those from the site profile to each grant. The
   vault still decides whether a fill happens.
