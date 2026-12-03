@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "1claw-inject",
   "display_name": "1Claw Inject",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Lets Claude sign in to websites and browse them, with each password typed from a 1Claw vault. Claude never sees a password.",
   "long_description": "Claude drives a real browser through 1Claw Browser Bridge. Signing in is one tool call that returns a status; the password is typed by the bridge from your 1Claw vault on a page Claude cannot script. To add a site, ask Claude to set it up with its login page: 1Claw's approval page opens in your browser, where you type the site password and approve with your passkey. Needs a 1Claw account and a Chromium-family browser.",
   "author": {
@@ -12,11 +12,11 @@
   "icon": "icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/kmjones1979/1claw-inject.git"
+    "url": "https://github.com/1clawAI/1claw-inject.git"
   },
-  "homepage": "https://github.com/kmjones1979/1claw-inject",
-  "documentation": "https://github.com/kmjones1979/1claw-inject#readme",
-  "support": "https://github.com/kmjones1979/1claw-inject/issues",
+  "homepage": "https://github.com/1clawAI/1claw-inject",
+  "documentation": "https://github.com/1clawAI/1claw-inject#readme",
+  "support": "https://github.com/1clawAI/1claw-inject/issues",
   "server": {
     "type": "node",
     "entry_point": "src/mcp-server.mjs",
@@ -35,6 +35,10 @@
     {
       "name": "inject_setup",
       "description": "Set up sign-in for a site. You approve it and type the password on 1Claw's page; Claude gets a status."
+    },
+    {
+      "name": "inject_remove",
+      "description": "Forget a site on this machine."
     },
     {
       "name": "inject_login",
@@ -66,6 +70,6 @@
   ],
   "license": "Apache-2.0",
   "privacy_policies": [
-    "https://github.com/kmjones1979/1claw-inject/blob/main/PRIVACY.md"
+    "https://github.com/1clawAI/1claw-inject/blob/main/PRIVACY.md"
   ]
 }

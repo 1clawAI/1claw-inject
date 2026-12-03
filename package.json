@@ -1,6 +1,6 @@
 {
   "name": "1claw-inject",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
   "bin": {
     "1claw-inject": "bin/cli.mjs"
@@ -9,7 +9,6 @@
     "bin",
     "src",
     "scripts",
-    "sites",
     "icon.png",
     "manifest.json",
     "PRIVACY.md"
@@ -38,10 +37,10 @@
   "author": "Kevin J (https://github.com/kmjones1979)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kmjones1979/1claw-inject.git"
+    "url": "git+https://github.com/1clawAI/1claw-inject.git"
   },
-  "homepage": "https://github.com/kmjones1979/1claw-inject#readme",
-  "bugs": "https://github.com/kmjones1979/1claw-inject/issues",
+  "homepage": "https://github.com/1clawAI/1claw-inject#readme",
+  "bugs": "https://github.com/1clawAI/1claw-inject/issues",
   "keywords": [
     "1claw",
     "mcp",

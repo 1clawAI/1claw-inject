@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Offline self-test: runs the real bootstrap and the real demo against a local
- * stand-in for the 1Claw API and a local copy of the exalumnos.com login form.
+ * stand-in for the 1Claw API and a local login form with a randomised field id.
  * No account, no network, nothing sent to either real service.
  *
  * It proves the wiring (call order, headers, the username wrapper, the fill,
@@ -29,7 +29,7 @@ const listen = (handler) =>
   });
 const readBody = async (req) => { let b = ""; for await (const c of req) b += c; return b; };
 
-// ---- stand-in login site: same form shape as exalumnos.com/login ----
+// ---- stand-in login site: a single-page form whose username field id changes on every load ----
 const sessions = new Set();
 const site = await listen(async (req, res) => {
   const sid = /sid=(\w+)/.exec(req.headers.cookie ?? "")?.[1];
@@ -52,6 +52,7 @@ const site = await listen(async (req, res) => {
     } else res.writeHead(302, { location: "/login?bad=1" });
     return res.end();
   }
+  if (req.url === "/two-step") return html(`<form><input type="email" name="email"><button>Next</button></form>`);
   if (req.url?.startsWith("/login")) return html(`<form id="user_form_login"><input type="email"><input type="password" id="password"><button id="submit">x</button></form>`);
   if (req.url === "/members/settings/general") {
     if (!authed) { res.writeHead(403, { "content-type": "text/html" }); return res.end("<title>Forbidden</title>"); }
@@ -232,7 +233,7 @@ try {
   const pic = await client.callTool({ name: "inject_screenshot", arguments: {} });
   await client.close();
   mcpOut = JSON.stringify([login, open, away]);
-  check("MCP: five tools listed", tools === "inject_login,inject_open,inject_screenshot,inject_setup,inject_sites");
+  check("MCP: six tools listed", tools === "inject_login,inject_open,inject_remove,inject_screenshot,inject_setup,inject_sites");
   check("MCP: login signs in", /\\"signed_in\\": true/.test(mcpOut));
   check("MCP: member page readable after login", open.content[0].text.includes("Mi configuraci"));
   check("MCP: other sites refused", away.isError === true);
@@ -264,30 +265,48 @@ try {
   const empty = parsed(await call("inject_sites"));
   const early = await call("inject_login", { site: "viaclaude" });
   const plain = await call("inject_setup", { login_url: "http://example.com/login" });
+  const twoStep = await call("inject_setup", { login_url: `${site.url}/two-step`, site: "twostep" });
   const start = parsed(await call("inject_setup", { login_url: `${site.url}/login`, site: "viaclaude" }));
   const asked = await pendingFor("viaclaude");
   const during = parsed(await call("inject_sites"));
+  const tooEarly = await call("inject_setup", { login_url: `${site.url}/login`, site: "early" });
   decide("viaclaude", { status: "approved", username: EMAIL, password: SITE_PW });
   const after = await listed("viaclaude");
   const login = await call("inject_login", { site: "viaclaude" });
+
+  // Once paired, several sites can wait for approval at the same time.
+  await call("inject_setup", { login_url: `${site.url}/login`, site: "many-a", username: EMAIL });
+  await call("inject_setup", { login_url: `${site.url}/login`, site: "many-b", username: EMAIL });
+  const bothAsked = (await pendingFor("many-a")) && (await pendingFor("many-b"));
+  decide("many-b", { status: "approved", password: SITE_PW });
+  decide("many-a", { status: "approved", password: SITE_PW });
+  await listed("many-a");
+  const many = await listed("many-b");
 
   // A second site reuses the pairing and the agent, and a denial sets nothing up.
   await call("inject_setup", { login_url: `${site.url}/login`, site: "denied", username: EMAIL });
   const second = await pendingFor("denied");
   decide("denied", { status: "denied" });
   const refused = await listed("denied");
+  const removed = await call("inject_remove", { site: "viaclaude" });
+  const afterRemove = parsed(await call("inject_sites"));
+  const gone = await call("inject_login", { site: "viaclaude" });
   await client.close();
   const env2 = (() => { try { return readFileSync(envFile2, "utf8"); } catch { return ""; } })();
 
   check("setup tool: nothing set up says how to start", empty.sites?.length === 0 && /inject_setup/.test(empty.next ?? "") && early.isError === true && /inject_setup/.test(early.content[0].text));
   check("setup tool: plain http login pages refused", plain.isError === true);
+  check("setup tool: a username-first login is explained, and no profile is left behind", twoStep.isError === true && /username first/.test(twoStep.content[0].text) && !refused.profiles_not_set_up?.includes("twostep"));
   check("setup tool: returns the code and 1Claw's approval link, and builds the profile", start.status === "waiting_for_you" && start.code === "ABCD-1234" && start.approve_url?.includes("/browser-setup/") && start.profile_created === true);
   check("setup tool: the request names the site, its selectors and a new device, with no key", asked?.site.login_url === `${site.url}/login` && asked.site.selectors?.password === "#user_form_login #password" && !!asked.device?.public_key_pin && !asked.reused && /Claude Desktop/.test(asked.client_name ?? ""));
   check("setup tool: progress is visible while waiting", during.setup_in_progress?.[0]?.status === "waiting_for_you" && during.setup_in_progress[0].code === "ABCD-1234");
   check("setup tool: once approved, the site is listed and signs in", after.sites?.some((x) => x.site === "viaclaude" && x.username === EMAIL) && /\\"signed_in\\": true/.test(JSON.stringify(login)));
+  check("setup tool: a second setup waits until the first has paired this machine", tooEarly.isError === true && /first setup/.test(tooEarly.content[0].text) && !during.profiles_not_set_up?.includes("early"));
+  check("setup tool: several sites can be approved in any order and all are kept", !!bothAsked && ["viaclaude", "many-a", "many-b"].every((n) => many.sites?.some((x) => x.site === n)));
   check("setup tool: a second site reuses the device and agent", second?.reused === true && !!second.agent_id && !second.device);
   check("setup tool: a denied request sets nothing up and says so", refused.setup_in_progress?.some((x) => x.site === "denied" && x.status === "failed" && /denied/.test(x.message)) && !/SITE_DENIED_BINDING_ID/.test(env2));
-  check("setup tool: the site password is in no tool result or the setup file", !setupOut.includes(SITE_PW) && !env2.includes(SITE_PW) && /SITE_VIACLAUDE_BINDING_ID=/.test(env2) && (statSync(envFile2).mode & 0o077) === 0);
+  check("remove tool: the site is forgotten here and says what 1Claw still holds", removed.isError !== true && /still held by 1Claw/.test(removed.content[0].text) && !afterRemove.sites?.some((x) => x.site === "viaclaude") && gone.isError === true && !/SITE_VIACLAUDE_/.test(env2));
+  check("setup tool: the site password is in no tool result or the setup file", !setupOut.includes(SITE_PW) && !env2.includes(SITE_PW) && /ONECLAW_BRIDGE_CREDENTIAL=bb_/.test(env2) && (statSync(envFile2).mode & 0o077) === 0);
 } catch (err) {
   check(`setup from the MCP server runs (${err.message})`, false);
 }
@@ -312,6 +331,18 @@ try {
   check("hosted setup on a key-based machine reuses the device but not the old agent", mix.code === 0 && mixed?.reused === true && !mixed.agent_id && env1.includes(`ONECLAW_AGENT_ID=${db.agent.id}`) && /ONECLAW_AGENT_VAULT_ID=/.test(env1));
 }
 
+// ---- with one site there is no need to name it; with several, the choice is asked for ----
+{
+  const one = mkdtempSync(join(tmpdir(), "bridge-selftest-one-"));
+  writeFileSync(join(one, "solo.json"), JSON.stringify({ loginUrl: "https://solo.example/login", allowedHosts: ["solo.example"], passwordSelector: "#p" }));
+  const pick = (dir) => spawnSync(process.execPath, ["--input-type=module", "-e",
+    `import { siteNameFrom } from ${JSON.stringify(pathToFileURL(join(ROOT, "src/lib.mjs")).href)}; try { console.log(siteNameFrom([], {})); } catch (e) { console.log("ERR " + e.message); }`],
+    { env: { PATH: process.env.PATH, DEMO_SITES_DIR: dir, DEMO_ENV_FILE: join(dir, "none.env") }, encoding: "utf8" }).stdout.trim();
+  const single = pick(one);
+  writeFileSync(join(one, "other.json"), "{}");
+  check("site choice: the only site is used, several must be named", single === "solo" && /^ERR Say which site/.test(pick(one)));
+}
+
 // ---- with nothing overridden, setup and added profiles come from the user's own folder ----
 {
   const home = mkdtempSync(join(tmpdir(), "bridge-selftest-home-"));
@@ -323,7 +354,7 @@ try {
   let seen = {};
   try { seen = JSON.parse(probe.stdout); } catch { /* reported below */ }
   check("defaults: setup file is in the user's folder", seen.ENV_FILE === join(home, "setup.env"));
-  check("defaults: added and built-in profiles are both listed", seen.sites?.includes("mine") && seen.sites?.includes("exalumnos"));
+  check("defaults: only the user's own profiles are listed; none ship with the project", JSON.stringify(seen.sites) === '["mine"]');
 }
 
 if (checks.includes(false)) console.log(mcpOut), console.log(setupOut), console.log(`\n--- add-site ---\n${add.out}\n--- bootstrap ---\n${boot.out}\n--- demo ---\n${demo.out}\n--- show ---\n${show.out}`);

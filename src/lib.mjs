@@ -59,22 +59,19 @@ export function readProjectEnv() {
 }
 
 // ---------------------------------------------------------------------------
-// Sites. Each site is one JSON file in sites/: where its login form is and how
-// to recognise it. Nothing secret lives there. Add one with `npm run add-site`.
-// Built-in profiles ship in the project's sites/; ones you add go in SITES_DIR
-// and win over a built-in profile of the same name.
+// Sites. Each site is one JSON file in SITES_DIR: where its login form is and
+// how to recognise it. Nothing secret lives there. None ship with the project:
+// a person adds their own, from Claude Desktop or with `npm run add-site`.
 // ---------------------------------------------------------------------------
 export const SITES_DIR = override("DEMO_SITES_DIR") || join(HOME_DIR, "sites");
-const SITE_DIRS = override("DEMO_SITES_DIR") ? [SITES_DIR] : [SITES_DIR, join(ROOT, "sites")];
-export const DEFAULT_SITE = "exalumnos";
 
 export function listSites() {
-  const names = SITE_DIRS.filter((dir) => existsSync(dir)).flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)));
-  return [...new Set(names)].sort();
+  if (!existsSync(SITES_DIR)) return [];
+  return readdirSync(SITES_DIR).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
 }
 
 /**
- * Load <name>.json from the site folders.
+ * Load <name>.json from the site profiles folder.
  *   loginUrl, allowedHosts, usernameSelector, passwordSelector, submitSelector   required
  *   signedInUrl           a page served only to a signed-in user (the proof step)
  *   profileLinkSelector   a link to the user's own profile, once signed in
@@ -82,8 +79,8 @@ export function listSites() {
  */
 export function loadSite(name) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw new Error(`Site names are lowercase letters, digits and dashes (got "${name}").`);
-  const file = SITE_DIRS.map((dir) => join(dir, `${name}.json`)).find((f) => existsSync(f));
-  if (!file) throw new Error(`No site "${name}". Known sites: ${listSites().join(", ") || "none"}. Add one with: npm run add-site -- <login-url>`);
+  const file = join(SITES_DIR, `${name}.json`);
+  if (!existsSync(file)) throw new Error(`No site "${name}". Known sites: ${listSites().join(", ") || "none"}. Add one with: npm run add-site -- <login-url>`);
   const site = JSON.parse(readFileSync(file, "utf8"));
   for (const k of ["loginUrl", "allowedHosts", "passwordSelector"]) {
     if (!site[k] || site[k].length === 0) throw new Error(`${file} is missing "${k}".`);
@@ -91,20 +88,19 @@ export function loadSite(name) {
   return { tour: [], ...site, name, origin: new URL(site.loginUrl).origin, secretPath: `${name}/password` };
 }
 
-/** Which site this run is for: --site <name>, then DEMO_SITE, then the default. */
+/** Which site this run is for: --site <name>, then DEMO_SITE, then the only site there is. */
 export function siteNameFrom(argv = [], env = process.env) {
   const i = argv.indexOf("--site");
-  return (i > -1 ? argv[i + 1] : undefined) || env.DEMO_SITE || DEFAULT_SITE;
+  const named = (i > -1 ? argv[i + 1] : undefined) || env.DEMO_SITE;
+  if (named) return named;
+  const sites = listSites();
+  if (sites.length === 1) return sites[0];
+  throw new Error(sites.length ? `Say which site with --site <name>. Sites: ${sites.join(", ")}.` : "No site has been added yet. Add one with: npm run add-site -- <login-url>");
 }
 
-// Per-site setup values in .env are named SITE_<NAME>_<FIELD>. The first
-// version of this project had one site and unprefixed names; those are still
-// read for that site so an existing .env keeps working.
-const LEGACY = { BINDING_ID: "ONECLAW_BINDING_ID", POLICY_ID: "ONECLAW_POLICY_ID", USERNAME: "SITE_USERNAME" };
+// Per-site setup values in the setup file are named SITE_<NAME>_<FIELD>.
 export const siteKey = (name, field) => `SITE_${name.toUpperCase().replaceAll("-", "_")}_${field}`;
-export function siteValue(state, name, field) {
-  return state[siteKey(name, field)] || (name === DEFAULT_SITE ? state[LEGACY[field]] : undefined);
-}
+export const siteValue = (state, name, field) => state[siteKey(name, field)];
 
 /** Prompt on the terminal. `hidden` keeps the answer off the screen. */
 export function ask(question, { hidden = false, count = false } = {}) {

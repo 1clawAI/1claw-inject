@@ -17,17 +17,19 @@ on a page the agent cannot see or script. The agent gets back
                         (holds the password)
 ```
 
-This repo is a working example of that, in two forms:
+It comes in two forms:
 
-- **A terminal demo** (`npm run demo`): a Puppeteer script plays the agent. It
-  shows a members-only page refusing it, signs in through the bridge, shows the
-  same page now open, then browses around and saves screenshots.
 - **A Claude Desktop extension** (an MCP server): Claude is the agent. It gets a
   "sign in" tool that returns a status, tools to open and read pages, and a
   "set up a site" tool that hands the typing of the password to you.
+- **A terminal demo** (`npm run demo`): a Puppeteer script plays the agent. It
+  shows a page refusing it, signs in through the bridge, shows the same page
+  now open, then browses around and saves screenshots.
 
-It ships with one site profile, [exalumnos.com](https://exalumnos.com), and
-builds a profile for another site from its login page.
+It works with any site whose login is a username and password on one page. No
+sites ship with it: you add your own, as many as you like, by giving Claude a
+login page address. Each gets its own password in your vault; they all share
+one pairing of your machine.
 
 > This is a demo, not an official 1Claw product. It was built against
 > `@1claw/browser-bridge` 0.2.0.
@@ -39,7 +41,7 @@ builds a profile for another site from its login page.
 - [Setup in detail](#setup-in-detail)
 - [The terminal demo](#the-terminal-demo)
 - [Claude Desktop](#claude-desktop)
-- [Adding another site](#adding-another-site)
+- [Your sites](#your-sites)
 - [Choosing the browser](#choosing-the-browser)
 - [What is stored where](#what-is-stored-where)
 - [How it works](#how-it-works)
@@ -61,28 +63,33 @@ builds a profile for another site from its login page.
 **In Claude Desktop, with no terminal:**
 
 1. Download
-   [`1claw-inject.mcpb`](https://github.com/kmjones1979/1claw-inject/releases/latest/download/1claw-inject.mcpb)
+   [`1claw-inject.mcpb`](https://github.com/1clawAI/1claw-inject/releases/latest/download/1claw-inject.mcpb)
    and open it with Claude Desktop. There is nothing to fill in.
-2. Ask Claude: *"Set up sign-in for https://example.com/login."*
+2. Ask Claude: *"Set up sign-in for https://example.com/login, my username is
+   me@example.com."*
 3. 1Claw's approval page opens in your browser. Check it shows the code Claude
    gave you, type the site's password there and approve. Claude does not see
    that page.
-4. Ask Claude to sign in and read something.
+4. Ask Claude: *"Sign in to example and tell me what is on my account page."*
+
+Repeat steps 2 and 3 for each site. After the first one, you can ask for
+several at once and approve them in any order.
 
 **In a terminal, from a clone:**
 
 ```bash
-git clone https://github.com/kmjones1979/1claw-inject.git && cd 1claw-inject
+git clone https://github.com/1clawAI/1claw-inject.git && cd 1claw-inject
 npm install
-npm run bootstrap     # one-time setup; you approve it on 1claw.co
+npm run add-site -- https://example.com/login   # work out the login form
+npm run bootstrap     # set it up; you approve it on 1claw.co
 npm run demo          # watch it sign in
 ```
 
 **In a terminal, without cloning:**
 
 ```bash
-npx github:kmjones1979/1claw-inject setup https://example.com/login
-npx github:kmjones1979/1claw-inject demo --site example
+npx github:1clawAI/1claw-inject setup https://example.com/login
+npx github:1clawAI/1claw-inject demo --site example
 ```
 
 All three write to the same place, so a site set up one way works in the others.
@@ -126,7 +133,7 @@ terminal. It asks for:
 | Input | Env var (optional) | Used for |
 | --- | --- | --- |
 | 1Claw Human API key | `ONECLAW_API_KEY` | creating everything below |
-| Site username or email | `<SITE>_EMAIL`, e.g. `EXALUMNOS_EMAIL` | typed by the bridge at login |
+| Site username or email | `<SITE>_EMAIL`, e.g. `EXAMPLE_EMAIL` | typed by the bridge at login |
 | Site password | `<SITE>_PASSWORD` | stored in the vault |
 
 Secrets are prompted for with hidden input. You can instead put them in `.env`
@@ -207,12 +214,13 @@ session expires or you log out. Delete it when you are done.
 
 ## Claude Desktop
 
-The MCP server gives Claude five tools:
+The MCP server gives Claude six tools:
 
 | Tool | What Claude supplies | What Claude gets back |
 | --- | --- | --- |
 | `inject_sites` | nothing | the sites that are set up, and any setup in progress |
 | `inject_setup` | a login page URL or the name of an existing profile, and optionally your username | a status, a short code and the link to 1Claw's approval page |
+| `inject_remove` | a site name | confirmation that the site is forgotten on this machine |
 | `inject_login` | a site name | whether the browser is now signed in |
 | `inject_open` | a URL on a set-up site | the page's title, text and links |
 | `inject_screenshot` | nothing | a picture of the current page |
@@ -247,8 +255,8 @@ nothing is stored or bound until you approve.
 **As an extension (recommended).**
 
 Download
-[`1claw-inject.mcpb`](https://github.com/kmjones1979/1claw-inject/releases/latest/download/1claw-inject.mcpb)
-from the [latest release](https://github.com/kmjones1979/1claw-inject/releases/latest),
+[`1claw-inject.mcpb`](https://github.com/1clawAI/1claw-inject/releases/latest/download/1claw-inject.mcpb)
+from the [latest release](https://github.com/1clawAI/1claw-inject/releases/latest),
 or build it yourself:
 
 ```bash
@@ -267,7 +275,7 @@ Chromium-family browser installed.
   "mcpServers": {
     "1claw-inject": {
       "command": "npx",
-      "args": ["-y", "github:kmjones1979/1claw-inject", "mcp"]
+      "args": ["-y", "github:1clawAI/1claw-inject", "mcp"]
     }
   }
 }
@@ -275,7 +283,7 @@ Chromium-family browser installed.
 
 From a clone, use `"command": "node"` and
 `"args": ["/absolute/path/to/1claw-inject/src/mcp-server.mjs"]` instead. Restart Claude
-Desktop, then ask it something like *"Sign in to exalumnos and tell me what is
+Desktop, then ask it something like *"Sign in to example and tell me what is
 on my home page."*
 
 Server settings, all optional environment variables:
@@ -283,7 +291,7 @@ Server settings, all optional environment variables:
 | Variable | Meaning |
 | --- | --- |
 | `DEMO_ENV_FILE` | path to the setup file, if not `~/.config/1claw-inject/setup.env` |
-| `DEMO_SITES_DIR` | the only folder of site profiles to use, instead of the built-in ones plus `~/.config/1claw-inject/sites/` |
+| `DEMO_SITES_DIR` | folder of site profiles, if not `~/.config/1claw-inject/sites/` |
 | `DEMO_BROWSER` | browser name, as in `--browser`, if not the first one installed |
 | `INJECT_HOME` | folder for the setup file and added site profiles, if not `~/.config/1claw-inject` |
 | `DEMO_HEADLESS=1` | no visible window |
@@ -301,9 +309,30 @@ The package also has a command-line entry point, `1claw-inject`
 (`setup`, `add-site`, `demo`, `show`, `mcp`), which is what the `npx` lines in
 this README run.
 
-## Adding another site
+## Your sites
 
-From Claude Desktop, ask Claude to set the site up (see above). From a terminal:
+Each site is a small profile (where its login form is) plus an entry in the
+setup file (which 1Claw binding and username go with it). You can have as many
+as you like.
+
+**From Claude Desktop**, just ask:
+
+- *"Set up sign-in for https://example.com/login"* adds a site. Its name comes
+  from the address (`example`); say *"call it work-mail"* to choose one.
+- *"What sites are set up?"* lists them with their usernames.
+- *"Set up example again"* stores a new password or username for it.
+- *"Remove example"* forgets it on this machine.
+
+Two accounts on the same site are two sites with different names, such as
+`shop-personal` and `shop-work`. They share the browser's cookies for that
+site, so signing in to one while the other is signed in may not switch
+accounts.
+
+Removing a site deletes its profile and its entry in the setup file. The
+password and the binding stay in 1Claw until you delete them in your 1Claw
+dashboard; this project holds no credential that could delete them for you.
+
+**From a terminal:**
 
 ```bash
 npm run add-site -- https://example.com/login
@@ -314,8 +343,7 @@ field, password field and submit button, and writes
 `~/.config/1claw-inject/sites/<name>.json`. It loads the page twice and ignores
 any id or name that changed, so sites that randomise their field names still
 work. Profiles there are picked up by the demo and the Claude Desktop extension
-alike, and win over a built-in profile of the same name. To ship a profile with
-the project, move it into `sites/`.
+alike.
 
 Then:
 
@@ -324,8 +352,23 @@ npm run bootstrap -- --site <name>
 npm run demo -- --site <name>
 ```
 
-Review the generated file first. Two optional fields cannot be discovered
-without an account and make the demo much stronger:
+With only one site, `--site` can be left out.
+
+### Which sites work
+
+- **Works:** a login page with the username and password on the same page,
+  served over `https`.
+- **Does not work yet:** sites that ask for the username first and the password
+  on a second page, login forms inside an embedded frame, and logins that need
+  a CAPTCHA or a second factor. Setup tells you when it meets one of the first
+  two.
+- **"Sign in with Google" and similar** are not password logins and are not
+  handled.
+
+### Tuning a profile
+
+A generated profile is usually enough. Two optional fields cannot be discovered
+without an account and make the signed-in check much stronger:
 
 ```json
 {
@@ -352,7 +395,7 @@ without an account and make the demo much stronger:
 | `profileLinkSelector` | no | a link to the user's own profile once signed in |
 | `tour` | no | `[label, path]` pages to browse after signing in. Use view-only pages |
 
-Site profiles hold no secrets and are safe to commit.
+Site profiles hold no secrets and are safe to share.
 
 ## Choosing the browser
 
@@ -376,8 +419,7 @@ debugging pipe, which they do not have.
 | Device credential (`bb_`), agent key (`ocv_`), ids, site username | `~/.config/1claw-inject/setup.env`, owner-only | no (outside the project) |
 | Session cookies | `cookies/<site>.json`, only with `--save-cookies` | no (git-ignored) |
 | Screenshots of signed-in pages | `screenshots/` | no (git-ignored) |
-| Built-in site profiles (URLs and selectors) | `sites/*.json` | yes |
-| Site profiles you add | `~/.config/1claw-inject/sites/*.json` | no (outside the project) |
+| Site profiles (URLs and selectors) | `~/.config/1claw-inject/sites/*.json` | no (outside the project) |
 
 `.gitignore`, `.mcpbignore` and `.claudeignore` all list the same private
 files, and `.claude/settings.json` stops Claude Code from reading them.
@@ -418,7 +460,6 @@ Source map:
 | `src/passkey.mjs` | passkey confirmation during key-based setup |
 | `src/browsers.mjs` | which browser to drive |
 | `src/lib.mjs` | site profiles, `.env`, prompts, API client |
-| `sites/*.json` | site profiles |
 | `manifest.json` | Claude Desktop extension manifest |
 | `test/selftest.mjs` | offline end-to-end test |
 
@@ -445,6 +486,9 @@ Source map:
 - **A device credential opens sessions by itself.** Filling a password still
   needs the agent's key and its read access. If a machine is lost, revoke its
   device in 1Claw.
+- **One browser for every site.** All your sites are signed in to in the same
+  browser window, and Claude can open pages on any of them once they are set
+  up. Set up only sites you are content for Claude to browse as you.
 - **Unverified combinations.** Only Google Chrome on macOS has been run end to
   end. Other Chromium browsers and Linux should work but have not been tried.
 
