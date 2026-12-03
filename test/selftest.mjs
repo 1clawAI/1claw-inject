@@ -188,7 +188,7 @@ try {
   const pic = await client.callTool({ name: "inject_screenshot", arguments: {} });
   await client.close();
   mcpOut = JSON.stringify([login, open, away]);
-  check("MCP: four tools listed", tools === "inject_login,inject_open,inject_screenshot,inject_sites");
+  check("MCP: five tools listed", tools === "inject_login,inject_open,inject_screenshot,inject_setup,inject_sites");
   check("MCP: login signs in", /\\"signed_in\\": true/.test(mcpOut));
   check("MCP: member page readable after login", open.content[0].text.includes("Mi configuraci"));
   check("MCP: other sites refused", away.isError === true);
@@ -196,6 +196,68 @@ try {
   check("MCP: password in no tool result", !mcpOut.includes(SITE_PW));
 } catch (err) {
   check(`MCP server runs (${err.message})`, false);
+}
+
+// ---- setup started from the MCP server: the person answers on a local page, the client gets only a status ----
+let setupOut = "";
+try {
+  const envFile2 = join(mkdtempSync(join(tmpdir(), "bridge-selftest-")), "setup.env");
+  const client = new Client({ name: "selftest", version: "1.0.0" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "src/mcp-server.mjs")], env: { ...env, DEMO_ENV_FILE: envFile2, DEMO_HEADLESS: "1", DEMO_NO_OPEN: "1" }, stderr: "ignore" }));
+  const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); setupOut += JSON.stringify(r); return r; };
+  const parsed = (r) => { try { return JSON.parse(r.content[0].text); } catch { return {}; } };
+
+  const empty = parsed(await call("inject_sites"));
+  const early = await call("inject_login", { site: "viaclaude" });
+  const plain = await call("inject_setup", { login_url: "http://example.com/login" });
+  const start = parsed(await call("inject_setup", { login_url: `${site.url}/login`, site: "viaclaude" }));
+  const page = start.page ?? "http://127.0.0.1:1/x/";
+  const origin = new URL(page).origin;
+  const state = async () => (await fetch(page + "state")).json();
+  const post = (body, headers = { origin }) => fetch(page + "answer", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  /** Wait for the page to ask something with this field, then answer it as the person would. */
+  const answer = async (field, values) => {
+    for (let i = 0; i < 100; i++) {
+      const st = await state();
+      if (st.status !== "running") throw new Error(`setup ${st.status}: ${st.message}`);
+      if (st.prompt?.fields.some((f) => f.name === field)) return (await post({ id: st.prompt.id, values })).status;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`the page never asked for ${field}`);
+  };
+
+  const html = await (await fetch(page)).text();
+  const wrongPath = await fetch(`${origin}/not-the-token/state`);
+  const first = await state();
+  const noOrigin = await post({ id: first.prompt?.id, values: {} }, {});
+  const during = parsed(await call("inject_sites"));
+  const posted = await answer("email", { email: EMAIL, password: SITE_PW, totp: false });
+  await answer("value", { value: ACCOUNT_PW });
+  let last = {};
+  for (let i = 0; i < 100 && (last = await state()).status === "running"; i++) await new Promise((r) => setTimeout(r, 100));
+  const after = parsed(await call("inject_sites"));
+  const login = await call("inject_login", { site: "viaclaude" });
+  await client.close();
+  const env2 = (() => { try { return readFileSync(envFile2, "utf8"); } catch { return ""; } })();
+
+  check("setup tool: nothing set up says how to start", empty.sites?.length === 0 && /inject_setup/.test(empty.next ?? "") && early.isError === true && /inject_setup/.test(early.content[0].text));
+  check("setup tool: plain http login pages refused", plain.isError === true);
+  check("setup tool: returns a local page and builds the profile", start.status === "waiting_for_you" && start.profile_created === true && /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{20,}\/$/.test(page) && html.includes("1Claw Inject setup"));
+  check("setup page: wrong path and cross-site posts refused", wrongPath.status === 404 && noOrigin.status === 403);
+  check("setup tool: progress is visible while waiting", during.setup_in_progress?.[0]?.status === "waiting_for_you");
+  check("setup page: answers accepted and setup completes", posted === 204 && last.status === "done" && last.steps?.length === 6);
+  check("setup tool: the new site is listed and signs in", after.sites?.some((x) => x.site === "viaclaude" && x.username === EMAIL) && /\\"signed_in\\": true/.test(JSON.stringify(login)));
+  check("setup tool: passwords in no tool result, page state or setup file", ![setupOut, JSON.stringify(last), html, env2].some((t) => t.includes(SITE_PW) || t.includes(ACCOUNT_PW)) && /SITE_VIACLAUDE_BINDING_ID=/.test(env2));
+} catch (err) {
+  check(`setup from the MCP server runs (${err.message})`, false);
+}
+
+// ---- the one-command form: a login URL in, a set-up site out ----
+{
+  const envFile3 = join(mkdtempSync(join(tmpdir(), "bridge-selftest-")), "setup.env");
+  const cli = await run("bin/cli.mjs", { DEMO_ENV_FILE: envFile3, VIACLI_EMAIL: EMAIL, VIACLI_PASSWORD: SITE_PW, ONECLAW_ACCOUNT_PASSWORD: ACCOUNT_PW }, ["setup", `${site.url}/login`, "--site", "viacli"]);
+  const env3 = (() => { try { return readFileSync(envFile3, "utf8"); } catch { return ""; } })();
+  check("cli: setup <login-url> builds the profile and sets the site up", cli.code === 0 && /SITE_VIACLI_BINDING_ID=/.test(env3) && !cli.out.includes(SITE_PW));
 }
 
 // ---- with nothing overridden, setup and added profiles come from the user's own folder ----
@@ -212,7 +274,7 @@ try {
   check("defaults: added and built-in profiles are both listed", seen.sites?.includes("mine") && seen.sites?.includes("exalumnos"));
 }
 
-if (checks.includes(false)) console.log(mcpOut), console.log(`\n--- add-site ---\n${add.out}\n--- bootstrap ---\n${boot.out}\n--- demo ---\n${demo.out}\n--- show ---\n${show.out}`);
+if (checks.includes(false)) console.log(mcpOut), console.log(setupOut), console.log(`\n--- add-site ---\n${add.out}\n--- bootstrap ---\n${boot.out}\n--- demo ---\n${demo.out}\n--- show ---\n${show.out}`);
 console.log(`\n${checks.every(Boolean) ? "SELF-TEST PASSED" : "SELF-TEST FAILED"} (${checks.filter(Boolean).length}/${checks.length})`);
 site.server.close(); api.server.close();
 process.exit(checks.every(Boolean) ? 0 : 1);

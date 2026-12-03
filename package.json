@@ -1,8 +1,20 @@
 {
   "name": "1claw-inject",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
-  "description": "Sign in to websites from an AI agent with the password held in a 1Claw vault and typed by 1Claw Browser Bridge. Terminal demo plus a Claude Desktop (MCP) server.",
+  "bin": {
+    "1claw-inject": "bin/cli.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "scripts",
+    "sites",
+    "icon.png",
+    "manifest.json",
+    "PRIVACY.md"
+  ],
+  "description": "Sign in to websites from an AI agent with the password held in a 1Claw vault and typed by 1Claw Browser Bridge. A Claude Desktop extension (MCP server) plus a terminal demo.",
   "engines": {
     "node": ">=20.10"
   },
@@ -23,5 +35,19 @@
     "zod": "^4.6.7"
   },
   "license": "Apache-2.0",
-  "private": true
+  "author": "Kevin J (https://github.com/kmjones1979)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kmjones1979/1claw-inject.git"
+  },
+  "homepage": "https://github.com/kmjones1979/1claw-inject#readme",
+  "bugs": "https://github.com/kmjones1979/1claw-inject/issues",
+  "keywords": [
+    "1claw",
+    "mcp",
+    "claude",
+    "browser",
+    "login",
+    "credentials"
+  ]
 }
