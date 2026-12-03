@@ -14,3 +14,4 @@ server.json
 test/
 plugin/
 .claude-plugin/
+docs/

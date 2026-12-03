@@ -55,7 +55,7 @@ one pairing of your machine.
 - A Chromium-family browser (Chrome, Brave, Edge, Chromium, Vivaldi, Opera)
 - A 1Claw account (a Human API key only for the older `--with-key` setup)
 - An account on the site you want to sign in to
-- macOS or Linux
+- macOS, Linux or Windows
 
 ## Quick start
 
@@ -534,8 +534,13 @@ Source map:
 - **Removal is for every machine.** Asking Claude to remove a site removes the
   binding in 1Claw, not just a local entry. The extension marks that tool as
   destructive so Claude Desktop asks first.
-- **Unverified combinations.** Only Google Chrome on macOS has been run end to
-  end. Other Chromium browsers and Linux should work but have not been tried.
+- **What has been run where.** The self-test runs on macOS, Linux and Windows
+  with Google Chrome on every change. Against the real 1Claw service, only
+  Chrome on macOS has been run by hand. Other Chromium browsers should work but
+  have not been tried.
+- **Windows.** The setup file cannot be given owner-only permissions there; it
+  relies on your user folder being private to your account. The `--with-key`
+  setup's passkey step is macOS-only.
 
 ## Troubleshooting
 
