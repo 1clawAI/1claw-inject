@@ -1,0 +1,15 @@
+{
+  "name": "1claw",
+  "description": "Plugins from 1Claw: secrets and sign-ins for AI agents, without the agent holding the secret.",
+  "owner": {
+    "name": "1Claw",
+    "url": "https://1claw.co"
+  },
+  "plugins": [
+    {
+      "name": "1claw-inject",
+      "source": "./plugin",
+      "description": "Sign in to websites without Claude seeing the password. 1Claw holds it in your vault and types it for you."
+    }
+  ]
+}

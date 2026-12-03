@@ -91,7 +91,30 @@ npx github:1clawAI/1claw-inject setup https://example.com/login
 npx github:1clawAI/1claw-inject demo --site example
 ```
 
-All three write to the same place, so a site set up one way works in the others.
+**In Claude Code or Cowork, as a plugin:**
+
+```
+/plugin install 1claw-inject --marketplace 1clawAI/1claw-inject
+```
+
+The plugin (in [`plugin/`](plugin)) starts the same server from npm and adds a
+skill that tells Claude how to use it. A local server runs in Claude Code and
+in Cowork sessions on your own computer, not in ordinary chat; for Claude
+Desktop chat, use the `.mcpb` file above.
+
+**In any other MCP client** (Cursor, Windsurf, VS Code and others), add a
+stdio server:
+
+```json
+{
+  "mcpServers": {
+    "1claw-inject": { "command": "npx", "args": ["-y", "@1claw/inject", "mcp"] }
+  }
+}
+```
+
+All of these write to the same place, so a site set up one way works in the
+others.
 
 ## Setup in detail
 

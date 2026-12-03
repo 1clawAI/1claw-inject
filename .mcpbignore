@@ -12,3 +12,5 @@ debug/
 .github/
 server.json
 test/
+plugin/
+.claude-plugin/

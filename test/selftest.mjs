@@ -387,8 +387,10 @@ try {
   const read = (f) => JSON.parse(readFileSync(join(ROOT, f), "utf8"));
   const [pkg, manifest, registry] = [read("package.json"), read("manifest.json"), read("server.json")];
   const inServer = /new McpServer\(\{ name: "1claw-inject", version: "([^"]+)"/.exec(readFileSync(join(ROOT, "src/mcp-server.mjs"), "utf8"))?.[1];
-  check("release: package, bundle manifest, registry entry and server agree on the version and name",
-    [manifest.version, registry.version, registry.packages[0].version, inServer].every((v) => v === pkg.version) && registry.packages[0].identifier === pkg.name && registry.name === pkg.mcpName);
+  check("release: package, bundle manifest, registry entry, plugin and server agree on the version and name",
+    [manifest.version, registry.version, registry.packages[0].version, inServer, read("plugin/.claude-plugin/plugin.json").version].every((v) => v === pkg.version) && registry.packages[0].identifier === pkg.name && registry.name === pkg.mcpName
+    // The plugin starts the server from npm, pinned to this exact version.
+    && read("plugin/.mcp.json").mcpServers["1claw-inject"].args.join(" ") === `-y ${pkg.name}@${pkg.version} mcp`);
 }
 
 // ---- with one site there is no need to name it; with several, the choice is asked for ----

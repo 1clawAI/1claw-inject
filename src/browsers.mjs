@@ -8,8 +8,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const mac = (app, bin = app) => [`/Applications/${app}.app/Contents/MacOS/${bin}`, join(homedir(), `Applications/${app}.app/Contents/MacOS/${bin}`)];
-/** Windows installs go under Program Files (either one) or the user's own AppData. */
-const win = (rel) => [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA].filter(Boolean).map((base) => join(base, rel));
+/**
+ * Windows installs go under Program Files (either one) or the user's own
+ * AppData. The usual locations are tried as well as the environment's, because
+ * an app that starts this as a child process may not pass those variables on.
+ */
+const win = (rel) => [...new Set([
+  process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA,
+  "C:\\Program Files", "C:\\Program Files (x86)", join(homedir(), "AppData", "Local"),
+].filter(Boolean))].map((base) => join(base, rel));
 
 /** name -> where it usually lives. First existing path wins. */
 const KNOWN = {
