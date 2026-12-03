@@ -22,7 +22,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { browserFromArgs } from "./browsers.mjs";
-import { DEFAULT_SITE, ROOT, ask, cookiesFile, loadSite, need, readConfig, siteNameFrom, siteValue } from "./lib.mjs";
+import { ROOT, ask, cookiesFile, loadSite, need, readConfig, siteNameFrom, siteValue } from "./lib.mjs";
 import { checkSignedIn, missingSetup, openSession } from "./session.mjs";
 
 const argv = process.argv.slice(2);
@@ -33,7 +33,7 @@ let site;
 try { site = loadSite(siteNameFrom(argv, cfg)); } catch (err) { console.error(err.message); process.exit(2); }
 if (missingSetup(cfg, [site])) { console.error(missingSetup(cfg, [site])); process.exit(2); }
 const username = siteValue(cfg, site.name, "USERNAME");
-const siteArg = site.name === DEFAULT_SITE ? "" : ` -- --site ${site.name}`;
+const siteArg = ` -- --site ${site.name}`;
 
 // One folder per run: screenshots/<site>/2026-12-02_16-30-05/01-....png
 const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace("T", "_").replaceAll(":", "-");

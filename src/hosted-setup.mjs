@@ -10,7 +10,7 @@
 // machine and letting the agent read that one secret.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { BRIDGE_VERSION, DEFAULT_SITE, oneclaw, siteKey, siteValue } from "./lib.mjs";
+import { BRIDGE_VERSION, oneclaw, siteKey, siteValue } from "./lib.mjs";
 
 export const CLIENT_NAME = "1Claw Inject";
 
@@ -100,7 +100,5 @@ export function applyHostedResult({ state, site, apiUrl, res, username }) {
   // The person may have typed or corrected the username on the approval page.
   const name = res.binding.username || username || siteValue(state, site.name, "USERNAME") || "";
   if (name) state[siteKey(site.name, "USERNAME")] = name;
-  // The single-site layout's names belong to the default site; they are now superseded for it.
-  if (site.name === DEFAULT_SITE) for (const old of ["SITE_LOGIN_URL", "SITE_ALLOWED_HOSTS", "SITE_USERNAME", "ONECLAW_BINDING_ID", "ONECLAW_POLICY_ID"]) delete state[old];
   return name;
 }

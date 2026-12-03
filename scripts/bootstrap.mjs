@@ -11,7 +11,8 @@
  * No Human API key is needed and the site password never reaches this script.
  *
  * Flags:
- *   --site <name>      which site profile to set up (default: exalumnos). The
+ *   --site <name>      which site profile to set up (needed when you have more
+ *                      than one; add a profile first with add-site). The
  *                      device and agent are shared; each site gets its own
  *                      secret and browser binding.
  *   --username <name>  the account name on the site (or <SITE>_EMAIL in the
@@ -99,7 +100,7 @@ async function main() {
     await hosted();
   }
   console.log(`\nDone. Wrote ${ENV_FILE}`);
-  console.log(`Next:  npm run demo${site.name === "exalumnos" ? "" : ` -- --site ${site.name}`}\n`);
+  console.log(`Next:  npm run demo -- --site ${site.name}\n`);
 }
 
 main().catch((err) => {

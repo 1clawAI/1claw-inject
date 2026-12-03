@@ -40,4 +40,4 @@ entries, agent and device in your 1Claw account to remove what is held there.
 
 ## Contact
 
-Open an issue at <https://github.com/kmjones1979/1claw-inject/issues>.
+Open an issue at <https://github.com/1clawAI/1claw-inject/issues>.

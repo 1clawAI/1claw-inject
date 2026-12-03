@@ -103,10 +103,7 @@ export async function runSetup({ site, state, save, apiUrl, key, ui, flags = {} 
     const useTotp = flags.useTotp || totp;
 
     state.ONECLAW_API_URL = apiUrl;
-    // Carry this site's values over from the single-site layout, if that is what the setup file has.
-    for (const f of ["BINDING_ID", "POLICY_ID"]) if (!state[K(f)] && siteValue(state, site.name, f)) state[K(f)] = siteValue(state, site.name, f);
     state[K("USERNAME")] = email;
-    for (const old of ["SITE_LOGIN_URL", "SITE_ALLOWED_HOSTS", "SITE_USERNAME", "ONECLAW_BINDING_ID", "ONECLAW_POLICY_ID"]) delete state[old];
 
     // 1. Vault
     if (!state.ONECLAW_VAULT_ID) {
@@ -181,7 +178,7 @@ export async function runSetup({ site, state, save, apiUrl, key, ui, flags = {} 
 
     // 5. Pair this machine.
     if (!state.ONECLAW_BRIDGE_CREDENTIAL) {
-      state.ONECLAW_DEVICE_LABEL ??= `browser-use-demo-${randomBytes(3).toString("hex")}`;
+      state.ONECLAW_DEVICE_LABEL ??= `1claw-inject-${randomBytes(3).toString("hex")}`;
       state.ONECLAW_DEVICE_PIN ??= randomBytes(32).toString("base64url");
       save(); // before the call: re-pairing a label with a different pin is refused
       const device = await api("POST", "/v1/browser/devices", {

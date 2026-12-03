@@ -10,7 +10,11 @@ import { SITES_DIR } from "./lib.mjs";
 const INSPECT = () => {
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const pw = [...document.querySelectorAll('input[type="password"]')].find(visible);
-  if (!pw) return null;
+  if (!pw) {
+    // No password field. A lone username or email box means a two-step login.
+    const lone = [...document.querySelectorAll('input[type="email"], input[autocomplete~="username"], input[name*="user" i], input[name*="email" i], input[id*="user" i], input[id*="email" i]')].some(visible);
+    return { missing: true, twoStep: lone, frames: document.querySelectorAll("iframe").length };
+  }
   const form = pw.form;
   const scope = form ?? document;
   const inputs = [...scope.querySelectorAll("input")].filter(visible);
@@ -48,8 +52,10 @@ export async function buildProfile({ loginUrl, name, browserPath }) {
   } finally {
     await browser.close();
   }
-  if (!a || !b) {
-    throw new Error(`No visible password field at ${url.href}. If the site asks for the username first and the password on a second page, the bridge cannot fill it.`);
+  const miss = [a, b].find((x) => !x || x.missing);
+  if (miss !== undefined) {
+    if (miss?.twoStep) throw new Error(`${url.href} asks for the username first and the password on a later page. Browser Bridge can only fill a login form that has both on one page, so this site cannot be set up yet.`);
+    throw new Error(`No visible password field at ${url.href}. Check this is the page with the login form itself${miss?.frames ? " (a form inside an embedded frame cannot be filled)" : ""}; a page that only links to it will not work.`);
   }
 
   // Keep an attribute only if it was the same on both loads.
