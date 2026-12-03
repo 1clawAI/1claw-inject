@@ -9,3 +9,6 @@ debug/
 *.mcpb
 .git/
 .claude/
+.github/
+server.json
+test/
