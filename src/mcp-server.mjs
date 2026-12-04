@@ -83,7 +83,7 @@ async function describe(page, status) {
   return { http_status: status, url: page.url(), ...seen };
 }
 
-const server = new McpServer({ name: "1claw-inject", version: "1.4.1" });
+const server = new McpServer({ name: "1claw-inject", version: "1.5.0" });
 
 server.registerTool(
   "inject_sites",
@@ -245,6 +245,42 @@ server.registerTool(
     const site = s.sites.find((x) => x.name === name);
     if (!site) throw new Error(`Unknown site "${name}". Set up: ${s.sites.map((x) => x.name).join(", ")}. For another site, call inject_setup.`);
     const { result } = await s.login(name);
+    // The site asked for a code it sent (email or SMS). The sign-in is paused
+    // on a page you cannot see; get the code and hand it back.
+    if (result.status === "code_wanted") return text(codeWanted(name, result));
+    const after = await checkSignedIn(s.page, site, site.username);
+    return text({ fill: result, signed_in: result.status === "filled" && after.signedIn, http_status: after.status, url: after.url, member: after.member || undefined });
+  }),
+);
+
+function codeWanted(site, result) {
+  return {
+    fill: { status: "code_wanted", attemptsLeft: result.attemptsLeft, expiresAt: result.expiresAt },
+    signed_in: false,
+    code_wanted: { site, handle: result.handle },
+    next: `The site sent a one-time code (by email or text). Get it from the user or their inbox, then call inject_submit_code with site "${site}", this handle and the code before it expires.`,
+  };
+}
+
+server.registerTool(
+  "inject_submit_code",
+  {
+    title: "Enter a sign-in code",
+    description:
+      "Finish a sign-in that paused because the site sent a one-time code by email or text (inject_login returned code_wanted). Pass the handle it gave and the code. The code is typed into the paused sign-in page, which you never see. Returns whether the browser is now signed in; a wrong code returns code_wanted again with a new handle.",
+    inputSchema: {
+      site: z.string().describe("Site name, as passed to inject_login"),
+      handle: z.string().describe("The handle from inject_login's code_wanted result"),
+      code: z.string().describe("The one-time code the site sent: 1 to 12 letters, digits or dashes"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  guard(async ({ site: name, handle, code }) => {
+    const s = await session();
+    const site = s.sites.find((x) => x.name === name);
+    if (!site) throw new Error(`Unknown site "${name}".`);
+    const result = await s.submitCode(handle, code);
+    if (result.status === "code_wanted") return text(codeWanted(name, result));
     const after = await checkSignedIn(s.page, site, site.username);
     return text({ fill: result, signed_in: result.status === "filled" && after.signedIn, http_status: after.status, url: after.url, member: after.member || undefined });
   }),

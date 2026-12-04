@@ -243,7 +243,8 @@ The MCP server gives Claude six tools:
 | `inject_sites` | nothing | the sites 1Claw lets this machine sign in to, and any setup in progress |
 | `inject_setup` | a login page URL or the name of an existing profile, and optionally your username | a status, a short code and the link to 1Claw's approval page |
 | `inject_remove` | a site name | confirmation that the site is removed from 1Claw and forgotten here |
-| `inject_login` | a site name | whether the browser is now signed in |
+| `inject_login` | a site name | whether the browser is now signed in, or `code_wanted` when the site sent a one-time code |
+| `inject_submit_code` | the site, the `code_wanted` handle and the code | whether the browser is now signed in |
 | `inject_open` | a URL on a set-up site | the page's title, text and links |
 | `inject_screenshot` | nothing | a picture of the current page |
 

@@ -20,6 +20,10 @@ conversation. If they paste one, tell them not to, and that they will type it on
 1. Call `inject_sites` to see which sites are set up and what each is called.
 2. If the site is there, call `inject_login` with its name. Check `signed_in` in
    the result. `fill.status` being `filled` only means the form was submitted.
+   If the result has `code_wanted`, the site sent a one-time code by email or
+   text. Ask the user for it (or read it from their inbox if you can), then
+   call `inject_submit_code` with the site, the handle and the code. It expires
+   in a few minutes and allows three tries.
 3. Use `inject_open` to read pages on that site, and `inject_screenshot` when
    seeing the page helps. Only set-up sites can be opened.
 

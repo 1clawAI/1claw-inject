@@ -162,10 +162,20 @@ export async function openSession({ cfg, browserPath, headless = false, sites })
     return { result, ms: Date.now() - t0 };
   }
 
+  /**
+   * Finish a sign-in that paused with `code_wanted`: the site emailed or
+   * texted a code. The bridge types it into the page it paused on, which the
+   * agent never sees; the result is the same kind as a fill's.
+   */
+  async function submitCode(handle, code) {
+    return bridge.submitCode(handle, code);
+  }
+
   return {
     sites,
     page,
     login,
+    submitCode,
     async close() {
       await browser.disconnect().catch(() => {});
       await bridge.close().catch(() => {});

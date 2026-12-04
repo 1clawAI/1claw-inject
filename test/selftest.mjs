@@ -31,6 +31,12 @@ const readBody = async (req) => { let b = ""; for await (const c of req) b += c;
 
 // ---- stand-in login site: a single-page form whose username field id changes on every load ----
 const sessions = new Set();
+// When set, a right password leads to a page asking for a code the site
+// "emailed" (EMAILED_CODE); only that code finishes the sign-in.
+let wantCode = false;
+const EMAILED_CODE = "482913";
+const awaitingCode = new Set();
+const codesTyped = [];
 const site = await listen(async (req, res) => {
   const sid = /sid=(\w+)/.exec(req.headers.cookie ?? "")?.[1];
   const authed = sid && sessions.has(sid);
@@ -47,9 +53,27 @@ const site = await listen(async (req, res) => {
     const p = new URLSearchParams(await readBody(req));
     if (p.get(p.get("email_field")) === EMAIL && p.get("password") === SITE_PW) {
       const id = randomBytes(8).toString("hex");
+      if (wantCode) {
+        awaitingCode.add(id);
+        res.writeHead(302, { location: "/code", "set-cookie": `sid=${id}; Path=/; HttpOnly` });
+        return res.end();
+      }
       sessions.add(id);
       res.writeHead(302, { location: "/", "set-cookie": `sid=${id}; Path=/; HttpOnly` });
     } else res.writeHead(302, { location: "/login?bad=1" });
+    return res.end();
+  }
+  if (req.url === "/code" && req.method === "GET") {
+    return html(`<form action="/code" method="post"><input name="otp" autocomplete="one-time-code" inputmode="numeric"><button>Verify</button></form>`);
+  }
+  if (req.url === "/code" && req.method === "POST") {
+    const code = new URLSearchParams(await readBody(req)).get("otp") ?? "";
+    codesTyped.push(code);
+    if (sid && awaitingCode.has(sid) && code === EMAILED_CODE) {
+      awaitingCode.delete(sid);
+      sessions.add(sid);
+      res.writeHead(302, { location: "/" });
+    } else res.writeHead(302, { location: "/code" });
     return res.end();
   }
   if (req.url === "/two-step") return html(`<form><input type="email" name="email"><button>Next</button></form>`);
@@ -247,14 +271,33 @@ try {
   const open = await client.callTool({ name: "inject_open", arguments: { url: `${site.url}/members/settings/general` } });
   const away = await client.callTool({ name: "inject_open", arguments: { url: "https://example.com/" } });
   const pic = await client.callTool({ name: "inject_screenshot", arguments: {} });
+  // A site that emails a code: the sign-in pauses, and the code finishes it.
+  sessions.clear();
+  wantCode = true;
+  const parse = (r) => JSON.parse(r.content[0].text);
+  const paused = parse(await client.callTool({ name: "inject_login", arguments: { site: "fixture" } }));
+  const wrong = paused.code_wanted
+    ? parse(await client.callTool({ name: "inject_submit_code", arguments: { site: "fixture", handle: paused.code_wanted.handle, code: "111111" } }))
+    : {};
+  const right = wrong.code_wanted
+    ? parse(await client.callTool({ name: "inject_submit_code", arguments: { site: "fixture", handle: wrong.code_wanted.handle, code: EMAILED_CODE } }))
+    : {};
+  const reused = paused.code_wanted
+    ? await client.callTool({ name: "inject_submit_code", arguments: { site: "fixture", handle: paused.code_wanted.handle, code: EMAILED_CODE } })
+    : null;
+  wantCode = false;
   await client.close();
   mcpOut = JSON.stringify([login, open, away]);
-  check("MCP: six tools listed", tools === "inject_login,inject_open,inject_remove,inject_screenshot,inject_setup,inject_sites");
+  check("MCP: seven tools listed", tools === "inject_login,inject_open,inject_remove,inject_screenshot,inject_setup,inject_sites,inject_submit_code");
   check("MCP: login signs in", /\\"signed_in\\": true/.test(mcpOut));
   check("MCP: member page readable after login", open.content[0].text.includes("Mi configuraci"));
   check("MCP: other sites refused", away.isError === true);
   check("MCP: screenshot is an image", pic.content[0].type === "image" && pic.content[0].data.length > 1000);
   check("MCP: password in no tool result", !mcpOut.includes(SITE_PW));
+  check("MCP: an emailed-code site pauses with code_wanted, not signed in", paused.signed_in === false && !!paused.code_wanted?.handle && paused.fill?.attemptsLeft === 3);
+  check("MCP: a wrong code asks again with a new handle", !!wrong.code_wanted?.handle && wrong.code_wanted.handle !== paused.code_wanted?.handle && wrong.fill?.attemptsLeft === 2);
+  check("MCP: the right code signs in", right.signed_in === true && codesTyped.join() === `111111,${EMAILED_CODE}`);
+  check("MCP: a code handle works once", !!reused && !/"signed_in": true/.test(reused.content[0].text));
 } catch (err) {
   check(`MCP server runs (${err.message})`, false);
 }

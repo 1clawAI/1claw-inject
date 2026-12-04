@@ -1,7 +1,7 @@
 {
   "name": "1claw-inject",
   "displayName": "1Claw Inject",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Sign in to websites without Claude seeing the password. 1Claw holds it in your vault and types it for you.",
   "author": {
     "name": "1Claw",
