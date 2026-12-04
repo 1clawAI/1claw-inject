@@ -571,6 +571,16 @@ login form, in a real headless browser. It needs no account and touches neither
 real service. It proves the wiring, not that the real API or a real site agree
 with the stand-ins.
 
+### Releasing
+
+npm releases (`@1claw/inject`) and the MCP Registry entry are published from
+the [1clawAI/1claw](https://github.com/1clawAI/1claw) repository, where this
+repo is the `packages/1claw-inject` submodule. Bump `version` in
+`package.json`, `manifest.json` and `server.json` here, merge, then move the
+submodule there; its `publish-inject.yml` publishes with npm Trusted
+Publishing. There is no token in this repo. The `.mcpb` bundle is still
+attached to GitHub releases here.
+
 ## License
 
 [Apache-2.0](LICENSE).
