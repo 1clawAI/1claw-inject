@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "1claw-inject",
   "display_name": "1Claw Inject",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "description": "Lets Claude sign in to websites and browse them, with each password typed from a 1Claw vault. Claude never sees a password.",
   "long_description": "Claude drives a real browser through 1Claw Browser Bridge. Signing in is one tool call that returns a status; the password is typed by the bridge from your 1Claw vault on a page Claude cannot script. To add a site, ask Claude to set it up with its login page: 1Claw's approval page opens in your browser, where you type the site password and approve with your passkey. Needs a 1Claw account and a Chromium-family browser.",
   "author": {
@@ -73,7 +73,7 @@
     "login",
     "credentials"
   ],
-  "license": "Apache-2.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "privacy_policies": [
     "https://1claw.co/privacy",
     "https://github.com/1clawAI/1claw-inject/blob/main/PRIVACY.md"

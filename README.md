@@ -584,4 +584,11 @@ attached to GitHub releases here.
 
 ## License
 
-[Apache-2.0](LICENSE).
+This software is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+Personal, research, hobby, educational, charitable and government use is free.
+
+**Commercial use requires a paid commercial license** from 1Claw Enterprises, Inc.,
+granted with its permission. Contact ops@1claw.co.
+
+Releases up to and including 1.5.0 were published under Apache-2.0 and remain
+available under it.

@@ -2,7 +2,7 @@
   "mcpServers": {
     "1claw-inject": {
       "command": "npx",
-      "args": ["-y", "@1claw/inject@1.5.0", "mcp"]
+      "args": ["-y", "@1claw/inject@2.0.0", "mcp"]
     }
   }
 }

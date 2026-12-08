@@ -1,7 +1,7 @@
 {
   "name": "1claw-inject",
   "displayName": "1Claw Inject",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "description": "Sign in to websites without Claude seeing the password. 1Claw holds it in your vault and types it for you.",
   "author": {
     "name": "1Claw",
@@ -9,6 +9,6 @@
   },
   "homepage": "https://github.com/1clawAI/1claw-inject",
   "repository": "https://github.com/1clawAI/1claw-inject",
-  "license": "Apache-2.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "keywords": ["1claw", "browser", "login", "passwords", "credentials"]
 }
